@@ -12,6 +12,10 @@
  #zone{font-size:3.4rem;font-weight:800}
  #alerte{background:#ffd23f;padding:10px;border-radius:8px}
  #alerte:empty{display:none}
+ #liste{list-style:none;padding:0}
+ #liste li{display:flex;gap:8px;align-items:center;border-bottom:1px solid #ccd}
+ #liste span{flex:1;min-width:0;overflow-wrap:anywhere}
+ #liste button{width:auto;background:#dde;color:#141922}
 </style>
 </head>
 <body>
@@ -61,10 +65,12 @@ function extraire(texte, existe) {
   const lignes = texte.replace(/-[ \t]*\n\s*/g, "").split("\n").map(l => l.trim()).filter(Boolean);
   let trouve = null;
   lignes.forEach((l, i) => {
-    for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}/g)) {
+    for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}(?:[ -](?:[A-ZÀ-Ü]|sur\b|lez\b|les\b|aux\b|la\b|le\b|en\b|de\b)[A-Za-zÀ-ÿ'’-]*)*/g)) {
       const cp = Number(m[1]);
       if (!existe(cp)) continue;
-      const adresse = m.index < 5 && i > 0 ? lignes[i - 1] + ", " + l : l;
+      const debut = l.slice(0, m.index + m[0].length);
+      const adresse = (m.index < 5 && i > 0 ? lignes[i - 1] + ", " + debut : debut)
+        .replace(/^[^A-ZÀ-Ü0-9]+/, "").replace(/[ -]+$/, "");
       trouve = { cp, adresse };
     }
   });
@@ -85,6 +91,10 @@ async function preparer(fichier) {
 
 async function charger() {
   try {
+    for (const [cp, v] of JSON.parse(localStorage.getItem("codes") || "[]")) codes.set(cp, v);
+  } catch (e) {}
+  if (codes.size) { $("etat").textContent = "Prêt (" + codes.size + " codes postaux)."; return; }
+  try {
     const rep = await fetch(SOURCE);
     if (!rep.ok) throw new Error("erreur " + rep.status);
     for (const l of await rep.json()) {
@@ -96,11 +106,27 @@ async function charger() {
       codes.set(cp, { lat: p.lat, lon: p.lon, nom });
     }
     if (!codes.size) throw new Error("format inattendu");
-    $("etat").textContent = codes.size + " codes postaux chargés.";
+    $("etat").textContent = "Prêt (" + codes.size + " codes postaux).";
+    try { localStorage.setItem("codes", JSON.stringify([...codes])); } catch (e) {}
   } catch (e) {
     $("etat").textContent = "Codes postaux non chargés (" + e.message + "). La zone reste affichée, sans les distances.";
   }
 }
+
+// le lecteur de texte est préparé une seule fois, dès l'ouverture
+let lecteur = null;
+function preparerLecteur() {
+  if (!lecteur) lecteur = Tesseract.createWorker("fra").catch(e => { lecteur = null; throw e; });
+  return lecteur;
+}
+
+// même colis corrigé ? (au moins la moitié des mots en commun)
+function ressemble(a, b) {
+  const mots = t => t.toLowerCase().match(/[a-zà-ÿ0-9]{2,}/g) || [];
+  const n = mots(b), v = mots(a);
+  return v.length > 0 && v.filter(m => n.includes(m)).length >= v.length / 2;
+}
+let dernier = null; // dernier colis affiché
 
 let colis = [];
 try { colis = JSON.parse(localStorage.getItem("colis") || "[]"); } catch (e) {}
@@ -109,7 +135,13 @@ function afficherListe() {
   $("liste").textContent = "";
   for (const c of [...colis].sort((a, b) => a.cp - b.cp)) {
     const li = document.createElement("li");
-    li.textContent = "Zone " + zone(c.cp) + " : " + c.adresse;
+    const t = document.createElement("span");
+    t.textContent = "Zone " + zone(c.cp) + " : " + c.adresse;
+    const x = document.createElement("button");
+    x.textContent = "✕";
+    x.setAttribute("aria-label", "Supprimer ce colis");
+    x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
+    li.append(t, x);
     $("liste").append(li);
   }
   try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {}
@@ -121,6 +153,9 @@ function chercher() {
   $("alerte").textContent = "";
   if (!cp) { $("zone").textContent = "Code postal ?"; return; }
   $("zone").textContent = "Zone " + zone(cp);
+
+  // une correction remplace l'ancienne ligne
+  if (dernier && ressemble(dernier.adresse, adresse)) colis = colis.filter(c => c !== dernier);
 
   const ici = codes.get(cp);
   if (!ici) {
@@ -144,7 +179,8 @@ function chercher() {
     $("alerte").style.whiteSpace = "pre-line";
     $("alerte").textContent = lignes.join("\n");
   }
-  if (!colis.some(c => c.adresse === adresse)) colis.push({ adresse, cp });
+  dernier = colis.find(c => c.adresse === adresse);
+  if (!dernier) colis.push(dernier = { adresse, cp });
   afficherListe();
 }
 
@@ -155,8 +191,9 @@ $("photo").onchange = async e => {
   $("zone").textContent = "";
   $("alerte").textContent = "";
   try {
-    const { data } = await Tesseract.recognize(await preparer(image), "fra");
+    const { data } = await (await preparerLecteur()).recognize(await preparer(image));
     const r = extraire(data.text, cp => !codes.size || codes.has(cp));
+    dernier = null; // nouvelle photo = nouveau colis
     if (r) {
       $("texte").value = r.adresse;
       $("etat").textContent = "Vérifiez l'adresse lue.";
@@ -171,10 +208,17 @@ $("photo").onchange = async e => {
   e.target.value = "";
 };
 $("chercher").onclick = chercher;
-$("vider").onclick = () => { colis = []; afficherListe(); };
+// deux appuis pour vider, contre les erreurs
+$("vider").onclick = () => {
+  const b = $("vider");
+  if (b.dataset.sur) { colis = []; dernier = null; afficherListe(); }
+  b.dataset.sur = b.dataset.sur ? "" : "1";
+  b.textContent = b.dataset.sur ? "Toucher encore pour tout effacer" : "Vider la liste";
+};
 
 afficherListe();
 charger();
+if (window.Tesseract) preparerLecteur().catch(() => {});
 </script>
 </body>
 </html>
