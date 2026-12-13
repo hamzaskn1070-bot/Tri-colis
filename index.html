@@ -56,6 +56,33 @@ function trouverCP(texte) {
   return m ? Number(m[m.length - 1]) : null;
 }
 
+// cherche "code postal + localité" dans le texte lu sur la photo
+function extraire(texte, existe) {
+  const lignes = texte.replace(/-[ \t]*\n\s*/g, "").split("\n").map(l => l.trim()).filter(Boolean);
+  let trouve = null;
+  lignes.forEach((l, i) => {
+    for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}/g)) {
+      const cp = Number(m[1]);
+      if (!existe(cp)) continue;
+      const adresse = m.index < 5 && i > 0 ? lignes[i - 1] + ", " + l : l;
+      trouve = { cp, adresse };
+    }
+  });
+  return trouve;
+}
+
+// réduit la photo et la met en gris pour faciliter la lecture
+async function preparer(fichier) {
+  const img = await createImageBitmap(fichier);
+  const f = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = img.width * f; c.height = img.height * f;
+  const ctx = c.getContext("2d");
+  ctx.filter = "grayscale(1) contrast(1.4)";
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
 async function charger() {
   try {
     const rep = await fetch(SOURCE);
@@ -128,10 +155,16 @@ $("photo").onchange = async e => {
   $("zone").textContent = "";
   $("alerte").textContent = "";
   try {
-    const { data } = await Tesseract.recognize(image, "fra");
-    $("texte").value = data.text.replace(/-\n/g, "").replace(/\n+/g, " ").trim();
-    $("etat").textContent = "Vérifiez l'adresse lue.";
-    chercher();
+    const { data } = await Tesseract.recognize(await preparer(image), "fra");
+    const r = extraire(data.text, cp => !codes.size || codes.has(cp));
+    if (r) {
+      $("texte").value = r.adresse;
+      $("etat").textContent = "Vérifiez l'adresse lue.";
+      chercher();
+    } else {
+      $("texte").value = "";
+      $("etat").textContent = "Adresse illisible. Reprenez la photo de plus près, bien droite, ou tapez l'adresse.";
+    }
   } catch (err) {
     $("etat").textContent = "Lecture impossible. Tapez l'adresse.";
   }
