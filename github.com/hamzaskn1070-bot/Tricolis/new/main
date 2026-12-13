@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tri colis</title>
+<style>
+ body{font:17px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:16px;background:#eef0f3;color:#141922}
+ button,label.btn,input,textarea{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:12px;border-radius:8px;border:1px solid #aab}
+ button,label.btn{display:block;text-align:center;background:#1f4fd8;color:#fff;border:0;font-weight:700}
+ label.btn input{display:none}
+ #zone{font-size:3.4rem;font-weight:800}
+ #alerte{background:#ffd23f;padding:10px;border-radius:8px}
+ #alerte:empty{display:none}
+</style>
+</head>
+<body>
+<h1>Tri colis</h1>
+<p id="etat">Chargement des codes postaux…</p>
+
+<label class="btn">Photographier l'adresse du destinataire
+  <input type="file" id="photo" accept="image/*" capture="environment">
+</label>
+<p>Cadrez seulement le bloc du destinataire.</p>
+
+<textarea id="texte" rows="3" placeholder="Adresse (corrigez si nécessaire)"></textarea>
+<button id="chercher">Trouver la zone</button>
+
+<div id="zone"></div>
+<div id="alerte"></div>
+<h2>Colis du jour</h2>
+<ul id="liste"></ul>
+<button id="vider">Vider la liste</button>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+// ----- Réglages -----
+const DISTANCE_MAX = 20; // km
+const SOURCE = "https://public.opendatasoft.com/api/explore/v2.1/catalog/datasets/georef-belgium-postal-codes/exports/json";
+
+const $ = id => document.getElementById(id);
+const codes = new Map(); // code postal -> {lat, lon, nom}
+const zone = cp => Math.floor(cp / 1000) * 1000;
+
+// distance à vol d'oiseau en km
+function distance(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) * r / 2);
+  const y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371;
+}
+
+// dernier nombre de 4 chiffres = code postal du destinataire
+function trouverCP(texte) {
+  const m = texte.match(/\b[1-9]\d{3}\b/g);
+  return m ? Number(m[m.length - 1]) : null;
+}
+
+async function charger() {
+  try {
+    const rep = await fetch(SOURCE);
+    if (!rep.ok) throw new Error("erreur " + rep.status);
+    for (const l of await rep.json()) {
+      const cle = Object.keys(l).find(k => /post.*code|zip/i.test(k));
+      const cp = Number([].concat(l[cle])[0]);
+      const p = l.geo_point_2d;
+      if (!cp || !p) continue;
+      const nom = [].concat(l.pc_name_fr || l.mun_name_fr || l.smun_name_fr || "")[0];
+      codes.set(cp, { lat: p.lat, lon: p.lon, nom });
+    }
+    if (!codes.size) throw new Error("format inattendu");
+    $("etat").textContent = codes.size + " codes postaux chargés.";
+  } catch (e) {
+    $("etat").textContent = "Codes postaux non chargés (" + e.message + "). La zone reste affichée, sans les distances.";
+  }
+}
+
+let colis = [];
+try { colis = JSON.parse(localStorage.getItem("colis") || "[]"); } catch (e) {}
+
+function afficherListe() {
+  $("liste").textContent = "";
+  for (const c of [...colis].sort((a, b) => a.cp - b.cp)) {
+    const li = document.createElement("li");
+    li.textContent = "Zone " + zone(c.cp) + " : " + c.adresse;
+    $("liste").append(li);
+  }
+  try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {}
+}
+
+function chercher() {
+  const adresse = $("texte").value.trim();
+  const cp = trouverCP(adresse);
+  $("alerte").textContent = "";
+  if (!cp) { $("zone").textContent = "Code postal ?"; return; }
+  $("zone").textContent = "Zone " + zone(cp);
+
+  const ici = codes.get(cp);
+  if (!ici) {
+    $("alerte").textContent = "Proximité non vérifiée pour le " + cp + ".";
+  } else {
+    // code postal le plus proche dans chaque AUTRE zone
+    const voisins = new Map();
+    for (const [autre, p] of codes) {
+      const d = distance(ici, p);
+      const z = zone(autre);
+      if (z !== zone(cp) && d <= DISTANCE_MAX && (!voisins.has(z) || d < voisins.get(z).d))
+        voisins.set(z, { d, cp: autre, nom: p.nom });
+    }
+    const lignes = [...voisins].sort((a, b) => a[1].d - b[1].d)
+      .map(([z, v]) => "Proche zone " + z + " : " + v.cp + " " + v.nom + " (" + Math.round(v.d) + " km)");
+    for (const c of colis) {
+      const p = codes.get(c.cp);
+      if (p && c.adresse !== adresse && distance(ici, p) <= DISTANCE_MAX)
+        lignes.push("Colis proche : " + c.adresse);
+    }
+    $("alerte").style.whiteSpace = "pre-line";
+    $("alerte").textContent = lignes.join("\n");
+  }
+  if (!colis.some(c => c.adresse === adresse)) colis.push({ adresse, cp });
+  afficherListe();
+}
+
+$("photo").onchange = async e => {
+  const image = e.target.files[0];
+  if (!image) return;
+  $("etat").textContent = "Lecture de la photo…";
+  $("zone").textContent = "";
+  $("alerte").textContent = "";
+  try {
+    const { data } = await Tesseract.recognize(image, "fra");
+    $("texte").value = data.text.replace(/-\n/g, "").replace(/\n+/g, " ").trim();
+    $("etat").textContent = "Vérifiez l'adresse lue.";
+    chercher();
+  } catch (err) {
+    $("etat").textContent = "Lecture impossible. Tapez l'adresse.";
+  }
+  e.target.value = "";
+};
+$("chercher").onclick = chercher;
+$("vider").onclick = () => { colis = []; afficherListe(); };
+
+afficherListe();
+charger();
+</script>
+</body>
+</html>
