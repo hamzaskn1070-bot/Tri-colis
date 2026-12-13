@@ -91,7 +91,7 @@ async function charger() {
       const cle = Object.keys(l).find(k => /post.*code|zip/i.test(k));
       const cp = Number([].concat(l[cle])[0]);
       const p = l.geo_point_2d;
-      if (!cp || !p) continue;
+      if (!(cp >= 1000 && cp <= 9999) || !p) continue;
       const nom = [].concat(l.pc_name_fr || l.mun_name_fr || l.smun_name_fr || "")[0];
       codes.set(cp, { lat: p.lat, lon: p.lon, nom });
     }
