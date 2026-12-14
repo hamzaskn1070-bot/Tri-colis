@@ -48,7 +48,7 @@
  #resultat b{display:block;font-size:2.4rem;color:var(--vert)}
  #illisibles img{width:100%;border-radius:10px}
  #arreter{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
- body.depot #sectionCarte,body.depot #blocDepart{display:none}
+ body.depot #sectionCarte,body.depot #blocRecevoir{display:none}
  .mode{display:block;background:var(--clair);border-radius:12px;padding:12px;font-weight:700}
  .mode input,#egal{width:auto}
  .tour{background:#fff;border-radius:14px;padding:12px;margin:10px 0;border-left:8px solid var(--vert)}
@@ -114,7 +114,7 @@
     <button id="ici">Utiliser ma position</button>
     <p id="infoDepart" role="status"></p>
   </details>
-  <details>
+  <details id="blocRecevoir">
     <summary>📥 Recevoir ma tournée</summary>
     <textarea id="recu" rows="3" placeholder="Collez ici la liste reçue du dépôt"></textarea>
     <button id="importer">Ajouter ces colis</button>
@@ -141,6 +141,7 @@
 
 <section>
   <h2>Colis du jour</h2>
+  <p class="aide">Classés dans l'ordre de passage conseillé.</p>
   <ul id="liste"></ul>
   <button id="vider">Vider la liste</button>
 </section>
@@ -295,7 +296,7 @@ function dessinerDispatch() {
   $("dispatch").textContent = "";
   const numeros = [...new Set(colis.map(c => c.tournee).filter(Boolean))].sort((a, b) => a - b);
   for (const n of numeros) {
-    const liste = colis.filter(c => c.tournee === n).sort((a, b) => a.cp - b.cp || a.adresse.localeCompare(b.adresse));
+    const liste = ordonner(colis.filter(c => c.tournee === n));
     const bloc = document.createElement("div");
     bloc.className = "tour";
     bloc.style.borderColor = COULEURS[(n - 1) % COULEURS.length];
@@ -319,7 +320,7 @@ function dessinerDispatch() {
     const details = document.createElement("details");
     const resume = document.createElement("summary");
     resume.textContent = "Voir la liste";
-    const ul = document.createElement("ul");
+    const ul = document.createElement("ol");
     for (const c of liste) { const li = document.createElement("li"); li.textContent = c.adresse; ul.append(li); }
     details.append(resume, ul);
     bloc.append(titre, codesTour, envoyer, details);
@@ -397,7 +398,43 @@ async function localiser() {
   enRecherche = false;
 }
 
-function trier() { return [...colis].sort((a, b) => (a.tournee || 0) - (b.tournee || 0) || a.cp - b.cp); }
+// ordre de passage : l'arrêt le plus proche d'abord, puis on supprime les détours
+function ordonner(liste) {
+  const reste = liste.filter(position).sort((a, b) => a.cp - b.cp || a.adresse.localeCompare(b.adresse));
+  const sansPosition = liste.filter(c => !position(c));
+  if (!reste.length) return sansPosition;
+  const origine = depart || position(reste[0]);
+  const route = [];
+  let ici = origine;
+  while (reste.length) {
+    let meilleur = 0, court = Infinity;
+    reste.forEach((c, i) => { const d = distance(ici, position(c)); if (d < court) { court = d; meilleur = i; } });
+    const [c] = reste.splice(meilleur, 1);
+    route.push(c); ici = position(c);
+  }
+  // retourne un morceau du trajet quand cela le raccourcit
+  const pt = i => i < 0 ? origine : position(route[i]);
+  for (let passe = 0, change = true; change && passe < 20; passe++) {
+    change = false;
+    for (let i = 0; i < route.length - 1; i++)
+      for (let j = i + 1; j < route.length; j++) {
+        let avant = distance(pt(i - 1), pt(i)), apres = distance(pt(i - 1), pt(j));
+        if (j + 1 < route.length) { avant += distance(pt(j), pt(j + 1)); apres += distance(pt(i), pt(j + 1)); }
+        if (apres < avant - 0.001) {
+          route.splice(i, j - i + 1, ...route.slice(i, j + 1).reverse());
+          change = true;
+        }
+      }
+  }
+  return [...route, ...sansPosition];
+}
+
+function trier() {
+  // au dépôt, sans tournées, un simple tri par code postal suffit
+  if (depot && !enTournees()) return [...colis].sort((a, b) => a.cp - b.cp);
+  const numeros = [...new Set(colis.map(c => c.tournee || 0))].sort((a, b) => a - b);
+  return numeros.flatMap(n => ordonner(colis.filter(c => (c.tournee || 0) === n)));
+}
 function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
 
 // boutons de navigation vers un colis
