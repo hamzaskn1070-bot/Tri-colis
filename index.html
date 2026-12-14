@@ -30,6 +30,10 @@
 <h1>Tri colis</h1>
 <p id="etat">Chargement des codes postaux…</p>
 
+<label>Point de départ <input type="text" id="depart" placeholder="Adresse du dépôt"></label>
+<button id="ici">Utiliser ma position</button>
+<p id="infoDepart" role="status"></p>
+
 <label class="btn">Photographier l'adresse du destinataire
   <input type="file" id="photo" accept="image/*" capture="environment">
 </label>
@@ -39,6 +43,7 @@
 <button id="chercher">Trouver la zone</button>
 
 <div id="zone"></div>
+<p id="route" role="status"></p>
 <div id="alerte"></div>
 <h2>Tournées</h2>
 <label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="2" inputmode="numeric"></label>
@@ -275,7 +280,7 @@ function afficherListe() {
   trier().forEach((c, i) => {
     const li = document.createElement("li");
     const t = document.createElement("span");
-    t.textContent = (i + 1) + ". " + nomGroupe(groupeDe(c)) + " : " + c.adresse;
+    t.textContent = (i + 1) + ". " + nomGroupe(groupeDe(c)) + " : " + c.adresse + (c.km !== undefined ? " (" + c.km + " km, " + c.min + ")" : "");
     const x = document.createElement("button");
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
@@ -288,10 +293,101 @@ function afficherListe() {
   localiser();
 }
 
+// ----- Distances et temps par la route (OSRM, données OpenStreetMap) -----
+const OSRM = "https://router.project-osrm.org";
+const lonlat = p => p.lon + "," + p.lat;
+const duree = s => { const m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0"); };
+let depart = null;
+try { depart = JSON.parse(localStorage.getItem("depart")); } catch (e) {}
+
+async function osrm(url) {
+  const rep = await fetch(OSRM + url);
+  if (!rep.ok) throw new Error("erreur " + rep.status);
+  const r = await rep.json();
+  if (r.code !== "Ok") throw new Error(r.code);
+  return r;
+}
+
+async function calculerRoute(c) {
+  $("route").textContent = "Calcul de la route…";
+  // attend la position exacte de l'adresse (30 secondes au maximum)
+  for (let i = 0; i < 100 && !c.cherche && c === dernier; i++) await new Promise(ok => setTimeout(ok, 300));
+  if (c !== dernier) return;
+  const ici = position(c);
+  if (!ici) { $("route").textContent = "Position inconnue : route non calculée."; return; }
+
+  if (!depart) $("route").textContent = "Indiquez le point de départ pour voir les km et le temps.";
+  else try {
+    const t = (await osrm("/route/v1/driving/" + lonlat(depart) + ";" + lonlat(ici) + "?overview=false")).routes[0];
+    if (c !== dernier) return;
+    c.km = Math.round(t.distance / 1000); c.min = duree(t.duration);
+    $("route").textContent = "Depuis le départ : " + c.km + " km, environ " + c.min + (c.cherche && c.lat ? "" : " (adresse approximative)");
+    afficherListe();
+  } catch (e) { $("route").textContent = "Route non calculée. Vérifiez la connexion."; }
+
+  // zones et colis voisins : distance par la route
+  const vol = [];
+  for (const [cp, p] of codes) {
+    const d = distance(ici, p);
+    if (zone(cp) !== zone(c.cp) && d <= DISTANCE_MAX) vol.push({ d, z: zone(cp), texte: cp + " " + p.nom, p });
+  }
+  vol.sort((a, b) => a.d - b.d);
+  const candidats = vol.filter((v, i) => vol.slice(0, i).filter(o => o.z === v.z).length < 3);
+  const autres = colis.filter(o => o !== c && position(o) && distance(ici, position(o)) <= DISTANCE_MAX).slice(0, 30);
+  const tous = [...candidats.map(v => v.p), ...autres.map(position)];
+  if (!tous.length) { if (c === dernier) $("alerte").textContent = ""; return; }
+  try {
+    const r = await osrm("/table/v1/driving/" + [ici, ...tous].map(lonlat).join(";") + "?sources=0&annotations=distance,duration");
+    if (c !== dernier) return;
+    const trajet = i => ({ m: r.distances[0][i + 1], s: r.durations[0][i + 1] });
+    const ok = t => t.m !== null && t.m <= DISTANCE_MAX * 1000;
+    const zones = new Map();
+    candidats.forEach((v, i) => {
+      const t = trajet(i);
+      if (ok(t) && (!zones.has(v.z) || t.m < zones.get(v.z).m)) zones.set(v.z, { ...t, texte: v.texte });
+    });
+    const lignes = [...zones].sort((a, b) => a[1].m - b[1].m)
+      .map(([z, v]) => "Proche zone " + z + " : " + v.texte + " (" + Math.round(v.m / 1000) + " km, " + duree(v.s) + ")");
+    const proches = autres.filter((o, i) => ok(trajet(candidats.length + i)));
+    if (proches.length > 3) lignes.push(proches.length + " colis déjà scannés à proximité");
+    else for (const o of proches) lignes.push("Colis proche : " + o.adresse);
+    $("alerte").textContent = lignes.join("\n");
+  } catch (e) {} // on garde l'alerte à vol d'oiseau
+}
+
+async function choisirDepart(point) {
+  depart = point;
+  try { localStorage.setItem("depart", JSON.stringify(point)); } catch (e) {}
+  $("infoDepart").textContent = "Départ enregistré.";
+  colis.forEach(c => { delete c.km; delete c.min; });
+  afficherListe();
+  if (dernier) calculerRoute(dernier);
+}
+$("depart").value = depart ? depart.nom : "";
+$("depart").onchange = async () => {
+  const nom = $("depart").value.trim();
+  if (!nom) return;
+  $("infoDepart").textContent = "Recherche du départ…";
+  try {
+    const rep = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=be&q=" + encodeURIComponent(nom));
+    const r = await rep.json();
+    if (!r[0]) { $("infoDepart").textContent = "Adresse de départ introuvable."; return; }
+    choisirDepart({ lat: Number(r[0].lat), lon: Number(r[0].lon), nom });
+  } catch (e) { $("infoDepart").textContent = "Recherche impossible. Vérifiez la connexion."; }
+};
+$("ici").onclick = () => {
+  $("infoDepart").textContent = "Recherche de votre position…";
+  navigator.geolocation.getCurrentPosition(
+    g => { $("depart").value = "Ma position"; choisirDepart({ lat: g.coords.latitude, lon: g.coords.longitude, nom: "Ma position" }); },
+    () => { $("infoDepart").textContent = "Position refusée ou indisponible."; },
+    { enableHighAccuracy: true, timeout: 15000 });
+};
+
 function chercher() {
   const adresse = $("texte").value.trim();
   const cp = trouverCP(adresse);
   $("alerte").textContent = "";
+  $("route").textContent = "";
   if (!cp) { $("zone").textContent = "Code postal ?"; return; }
   $("zone").textContent = "Zone " + zone(cp);
 
@@ -311,7 +407,7 @@ function chercher() {
         voisins.set(z, { d, cp: autre, nom: p.nom });
     }
     const lignes = [...voisins].sort((a, b) => a[1].d - b[1].d)
-      .map(([z, v]) => "Proche zone " + z + " : " + v.cp + " " + v.nom + " (" + Math.round(v.d) + " km)");
+      .map(([z, v]) => "Proche zone " + z + " : " + v.cp + " " + v.nom + " (" + Math.round(v.d) + " km à vol d'oiseau)");
     const proches = colis.filter(c => c.adresse !== adresse && codes.get(c.cp) && distance(ici, codes.get(c.cp)) <= DISTANCE_MAX);
     if (proches.length > 3) lignes.push(proches.length + " colis déjà scannés à proximité");
     else for (const c of proches) lignes.push("Colis proche : " + c.adresse);
@@ -321,6 +417,7 @@ function chercher() {
   dernier = colis.find(c => c.adresse === adresse);
   if (!dernier) colis.push(dernier = { adresse, cp });
   afficherListe();
+  calculerRoute(dernier);
 }
 
 $("photo").onchange = async e => {
@@ -329,6 +426,7 @@ $("photo").onchange = async e => {
   $("etat").textContent = "Lecture de la photo…";
   $("zone").textContent = "";
   $("alerte").textContent = "";
+  $("route").textContent = "";
   try {
     const { data } = await (await preparerLecteur()).recognize(await preparer(image));
     const r = extraire(data.text, cp => !codes.size || codes.has(cp));
