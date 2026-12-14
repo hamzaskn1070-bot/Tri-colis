@@ -40,6 +40,13 @@
 
 <div id="zone"></div>
 <div id="alerte"></div>
+<h2>Tournées</h2>
+<label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="2" inputmode="numeric"></label>
+<label><input type="checkbox" id="egal" checked style="width:auto"> Même nombre de colis par livreur</label>
+<button id="creer">Créer les tournées</button>
+<button id="effacer">Revenir aux zones postales</button>
+<p id="info" role="status"></p>
+
 <h2>Carte</h2>
 <div id="filtres"></div>
 <div id="carte"></div>
@@ -144,6 +151,49 @@ let dernier = null; // dernier colis affiché
 let colis = [];
 try { colis = JSON.parse(localStorage.getItem("colis") || "[]"); } catch (e) {}
 
+// ----- Tournées : regrouper les colis proches -----
+const COULEURS = ["#1f4fd8", "#c62828", "#2e7d32", "#6a1b9a", "#e65100", "#00838f", "#ad1457", "#4e342e", "#37474f", "#827717"];
+
+function regrouper(points, k, egal) {
+  k = Math.min(k, points.length);
+  const max = egal ? Math.ceil(points.length / k) : points.length;
+  // centres de départ éloignés les uns des autres
+  const centres = [points[0]];
+  while (centres.length < k) {
+    let loin = points[0], record = -1;
+    for (const p of points) {
+      const d = Math.min(...centres.map(c => distance(p, c)));
+      if (d > record) { record = d; loin = p; }
+    }
+    centres.push(loin);
+  }
+  let groupe = [];
+  for (let tour = 0; tour < 30; tour++) {
+    const taille = Array(k).fill(0);
+    // d'abord les colis pour lesquels le choix compte le plus
+    const ordre = points.map((p, i) => {
+      const d = centres.map(c => distance(p, c));
+      const t = [...d].sort((a, b) => a - b);
+      return { i, d, enjeu: k > 1 ? t[1] - t[0] : 0 };
+    }).sort((a, b) => b.enjeu - a.enjeu);
+    for (const o of ordre) {
+      let choix = -1;
+      for (let j = 0; j < k; j++)
+        if (taille[j] < max && (choix < 0 || o.d[j] < o.d[choix])) choix = j;
+      groupe[o.i] = choix; taille[choix]++;
+    }
+    for (let j = 0; j < k; j++) {
+      const m = points.filter((p, i) => groupe[i] === j);
+      if (m.length) centres[j] = { lat: m.reduce((n, p) => n + p.lat, 0) / m.length, lon: m.reduce((n, p) => n + p.lon, 0) / m.length };
+    }
+  }
+  return groupe;
+}
+
+const enTournees = () => colis.some(c => c.tournee);
+const groupeDe = c => enTournees() ? c.tournee || 0 : zone(c.cp);
+const nomGroupe = g => !enTournees() ? "Zone " + g : g ? "Tournée " + g : "Sans tournée";
+
 // ----- Carte -----
 let carte = null, couche = null, filtre = null; // filtre null = toutes les zones
 
@@ -157,23 +207,24 @@ function dessinerCarte(recadrer) {
       { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(carte);
     couche = L.layerGroup().addTo(carte);
   }
-  const zones = [...new Set(colis.map(c => zone(c.cp)))].sort((a, b) => a - b);
+  const zones = [...new Set(colis.map(groupeDe))].sort((a, b) => a - b);
   if (!zones.includes(filtre)) filtre = null;
   $("filtres").textContent = "";
   for (const z of [null, ...zones]) {
     const b = document.createElement("button");
-    b.textContent = z === null ? "Toutes" : z + " (" + colis.filter(c => zone(c.cp) === z).length + ")";
+    b.textContent = z === null ? "Toutes" : (enTournees() ? nomGroupe(z) : z) + " (" + colis.filter(c => groupeDe(c) === z).length + ")";
     b.setAttribute("aria-pressed", z === filtre);
     b.onclick = () => { filtre = z; dessinerCarte(true); };
     $("filtres").append(b);
   }
   couche.clearLayers();
-  const choisis = colis.filter(c => filtre === null || zone(c.cp) === filtre).map(position).filter(Boolean);
+  const choisis = colis.filter(c => filtre === null || groupeDe(c) === filtre).map(position).filter(Boolean);
   const points = [];
   trier().forEach((c, i) => {
     const p = position(c);
     if (!p) return;
-    const voisin = filtre !== null && zone(c.cp) !== filtre;
+    const voisin = filtre !== null && groupeDe(c) !== filtre;
+    if (voisin && enTournees()) return;
     if (voisin && !choisis.some(q => distance(p, q) <= DISTANCE_MAX)) return;
     // léger décalage pour ne pas superposer deux positions approximatives
     const lieu = [p.lat + (c.lat ? 0 : (i % 5) * 0.0006), p.lon + (c.lat ? 0 : (i % 3) * 0.0009)];
@@ -182,9 +233,10 @@ function dessinerCarte(recadrer) {
     lien.textContent = "Itinéraire";
     lien.href = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(c.adresse + ", Belgique");
     lien.target = "_blank"; lien.rel = "noopener";
-    bulle.append("Zone " + zone(c.cp) + " : " + c.adresse, document.createElement("br"), lien);
-    L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
+    bulle.append(nomGroupe(groupeDe(c)) + " : " + c.adresse, document.createElement("br"), lien);
+    const repere = L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
       html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
+    if (c.tournee) repere.getElement().style.background = COULEURS[(c.tournee - 1) % COULEURS.length];
     points.push(lieu);
   });
   if (recadrer && points.length) carte.fitBounds(points, { padding: [30, 30], maxZoom: 14 });
@@ -215,7 +267,7 @@ async function localiser() {
   enRecherche = false;
 }
 
-function trier() { return [...colis].sort((a, b) => a.cp - b.cp); }
+function trier() { return [...colis].sort((a, b) => (a.tournee || 0) - (b.tournee || 0) || a.cp - b.cp); }
 function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
 
 function afficherListe() {
@@ -223,7 +275,7 @@ function afficherListe() {
   trier().forEach((c, i) => {
     const li = document.createElement("li");
     const t = document.createElement("span");
-    t.textContent = (i + 1) + ". Zone " + zone(c.cp) + " : " + c.adresse;
+    t.textContent = (i + 1) + ". " + nomGroupe(groupeDe(c)) + " : " + c.adresse;
     const x = document.createElement("button");
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
@@ -260,11 +312,9 @@ function chercher() {
     }
     const lignes = [...voisins].sort((a, b) => a[1].d - b[1].d)
       .map(([z, v]) => "Proche zone " + z + " : " + v.cp + " " + v.nom + " (" + Math.round(v.d) + " km)");
-    for (const c of colis) {
-      const p = codes.get(c.cp);
-      if (p && c.adresse !== adresse && distance(ici, p) <= DISTANCE_MAX)
-        lignes.push("Colis proche : " + c.adresse);
-    }
+    const proches = colis.filter(c => c.adresse !== adresse && codes.get(c.cp) && distance(ici, codes.get(c.cp)) <= DISTANCE_MAX);
+    if (proches.length > 3) lignes.push(proches.length + " colis déjà scannés à proximité");
+    else for (const c of proches) lignes.push("Colis proche : " + c.adresse);
     $("alerte").style.whiteSpace = "pre-line";
     $("alerte").textContent = lignes.join("\n");
   }
@@ -297,6 +347,26 @@ $("photo").onchange = async e => {
   e.target.value = "";
 };
 $("chercher").onclick = chercher;
+$("creer").onclick = () => {
+  const places = colis.filter(position);
+  const k = Math.max(1, Math.min(10, Math.floor(Number($("nb").value)) || 1));
+  if (!places.length) { $("info").textContent = "Scannez d'abord des colis."; return; }
+  const g = regrouper(places.map(position), k, $("egal").checked);
+  colis.forEach(c => delete c.tournee);
+  places.forEach((c, i) => c.tournee = g[i] + 1);
+  filtre = null;
+  const attente = colis.filter(c => !c.cherche).length;
+  $("info").textContent = places.length + " colis répartis." +
+    (attente ? " " + attente + " positions encore en recherche : recommencez dans un instant." : "") +
+    (colis.length > places.length ? " " + (colis.length - places.length) + " sans position." : "");
+  afficherListe();
+};
+$("effacer").onclick = () => {
+  colis.forEach(c => delete c.tournee);
+  filtre = null; $("info").textContent = "";
+  afficherListe();
+};
+
 // deux appuis pour vider, contre les erreurs
 $("vider").onclick = () => {
   const b = $("vider");
