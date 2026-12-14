@@ -50,7 +50,8 @@
  #arreter{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
  body.depot #sectionCarte,body.depot #blocRecevoir,body.depot #optimiser,body.depot #infoOrdre{display:none}
  .mode{display:block;background:var(--clair);border-radius:12px;padding:12px;font-weight:700}
- .mode input,#egal{width:auto}
+ select{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:10px;border-radius:10px;border:2px solid #bfd3c7;background:#fff;color:#13201a}
+ .trop{background:#fde2e2;color:#8a1111;border-radius:8px;padding:8px;font-weight:700}
  .tour{background:#fff;border-radius:14px;padding:12px;margin:10px 0;border-left:8px solid var(--vert)}
  .tour li{overflow-wrap:anywhere}
  header{display:flex;align-items:center;justify-content:space-between;padding:10px 20px}
@@ -125,7 +126,13 @@
 <section id="sectionTournees">
   <h2>Répartir entre les voitures</h2>
   <label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
-  <label><input type="checkbox" id="egal" checked> Même nombre de colis par livreur</label>
+  <label>Équilibrer selon
+    <select id="critere">
+      <option value="temps">le temps de travail (10 h maximum)</option>
+      <option value="nombre">le nombre de colis</option>
+      <option value="geo">la géographie seulement</option>
+    </select></label>
+  <label>Minutes par colis (arrêt et livraison) <input type="number" id="parColis" min="1" max="30" value="4" inputmode="numeric"></label>
   <button id="creer">Créer les tournées</button>
   <button id="effacer">Annuler les tournées</button>
   <p id="info" role="status"></p>
@@ -285,15 +292,80 @@ function regrouper(points, k, egal) {
 
 const enTournees = () => colis.some(c => c.tournee);
 const groupeDe = c => enTournees() ? c.tournee || 0 : zone(c.cp);
-const nomGroupe = g => !enTournees() ? "Zone " + g : g ? "Tournée " + g : "Sans tournée";
+const NOMS = ["Vert", "Rouge", "Bleu", "Violet", "Orange", "Turquoise", "Rose", "Brun", "Gris", "Olive"];
+const nomTournee = n => "Tournée " + n + " " + NOMS[(n - 1) % NOMS.length];
+const nomGroupe = g => !enTournees() ? "Zone " + g : g ? nomTournee(g) : "Sans tournée";
+
+// ----- Temps de travail (estimation) -----
+const MAX_MINUTES = 600;
+const minutesColis = () => Math.max(1, Number($("parColis").value) || 4);
+// route = vol d'oiseau + 30 %, à 50 km/h de moyenne
+const conduite = (a, b) => distance(a, b) * 1.3 / 50 * 60;
+function minutesTournee(liste) { // liste déjà dans l'ordre de passage
+  const pts = liste.map(position).filter(Boolean);
+  let m = liste.length * minutesColis();
+  let ici = depart || pts[0];
+  for (const p of pts) { m += conduite(ici, p); ici = p; }
+  if (depart && pts.length) m += conduite(ici, depart); // retour au dépôt
+  return m;
+}
+const heures = m => { m = Math.round(m / 5) * 5; return Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0"); };
+
+// coupe le grand trajet en k morceaux de durée la plus égale possible
+function partagerTemps(route, k) {
+  const couper = limite => {
+    const morceaux = [];
+    let debut = 0, cumul = 0;
+    route.forEach((c, i) => {
+      const p = position(c);
+      const avec = i === debut ? conduite(depart, p) + minutesColis()
+        : cumul + conduite(position(route[i - 1]), p) + minutesColis();
+      if (i > debut && avec + conduite(p, depart) > limite) {
+        morceaux.push(route.slice(debut, i));
+        debut = i; cumul = conduite(depart, p) + minutesColis();
+      } else cumul = avec;
+    });
+    morceaux.push(route.slice(debut));
+    return morceaux;
+  };
+  let bas = 0, haut = minutesTournee(route) + 1;
+  while (haut - bas > 1) {
+    const milieu = (bas + haut) / 2;
+    if (couper(milieu).length <= k) haut = milieu; else bas = milieu;
+  }
+  return couper(haut);
+}
+
+// menu pour donner un colis à un autre livreur
+function choixLivreur(c) {
+  const menu = document.createElement("select");
+  menu.setAttribute("aria-label", "Livreur de ce colis");
+  const max = Math.max(Number($("nb").value) || 1, ...colis.map(o => o.tournee || 0));
+  for (let n = 0; n <= Math.min(10, max); n++) {
+    const o = document.createElement("option");
+    o.value = n; o.textContent = n ? "Livreur : " + nomTournee(n) : "Sans tournée";
+    menu.append(o);
+  }
+  menu.value = c.tournee || 0;
+  menu.style.borderColor = c.tournee ? COULEURS[(c.tournee - 1) % COULEURS.length] : "";
+  menu.onchange = () => {
+    const nouveau = Number(menu.value), ancien = c.tournee || 0;
+    // les trajets des deux livreurs sont à recalculer
+    colis.forEach(o => { if ([ancien, nouveau].includes(o.tournee || 0)) delete o.ordre; });
+    if (nouveau) c.tournee = nouveau; else delete c.tournee;
+    afficherListe();
+  };
+  return menu;
+}
 
 // ----- Mode dépôt : aucune adresse envoyée aux services de carte -----
 let depot = false;
 try { depot = localStorage.getItem("mode") === "depot"; } catch (e) {}
 
-const texteTournee = (n, liste) => "Tournée " + n + " (" + liste.length + " colis)\n" + liste.map(c => c.adresse).join("\n");
+const texteTournee = (n, liste) => nomTournee(n) + " (" + liste.length + " colis, environ " + heures(minutesTournee(liste)) + ")\n" + liste.map(c => c.adresse).join("\n");
 
 // une carte par voiture : codes postaux à charger, liste à envoyer
+const ouvertes = new Set(); // listes laissées ouvertes pendant les changements
 function dessinerDispatch() {
   $("dispatch").textContent = "";
   const numeros = [...new Set(colis.map(c => c.tournee).filter(Boolean))].sort((a, b) => a - b);
@@ -303,7 +375,10 @@ function dessinerDispatch() {
     bloc.className = "tour";
     bloc.style.borderColor = COULEURS[(n - 1) % COULEURS.length];
     const titre = document.createElement("strong");
-    titre.textContent = "Tournée " + n + " : " + liste.length + " colis";
+    const duree_ = minutesTournee(liste);
+    titre.textContent = nomTournee(n) + " : " + liste.length + " colis, environ " + heures(duree_);
+    const alerte = document.createElement("p");
+    if (duree_ > MAX_MINUTES) { alerte.className = "trop"; alerte.textContent = "Dépasse 10 h : retirez des colis ou ajoutez un livreur."; }
     const parCode = {};
     for (const c of liste) parCode[c.cp] = (parCode[c.cp] || 0) + 1;
     const codesTour = document.createElement("p");
@@ -321,11 +396,14 @@ function dessinerDispatch() {
     };
     const details = document.createElement("details");
     const resume = document.createElement("summary");
-    resume.textContent = "Voir la liste";
+    resume.textContent = "Voir et modifier les colis";
     const ul = document.createElement("ol");
-    for (const c of liste) { const li = document.createElement("li"); li.textContent = c.adresse; ul.append(li); }
+    if (ouvertes.has(n)) for (const c of liste) { const li = document.createElement("li"); li.textContent = c.adresse; li.append(choixLivreur(c)); ul.append(li); }
+    details.open = ouvertes.has(n);
+    // la liste n'est construite que lorsqu'on l'ouvre
+    details.ontoggle = () => { if (details.open !== ouvertes.has(n)) { details.open ? ouvertes.add(n) : ouvertes.delete(n); dessinerDispatch(); } };
     details.append(resume, ul);
-    bloc.append(titre, codesTour, envoyer, details);
+    bloc.append(titre, alerte, codesTour, envoyer, details);
     $("dispatch").append(bloc);
   }
 }
@@ -367,6 +445,7 @@ function dessinerCarte(recadrer) {
     const lieu = [p.lat + (c.lat ? 0 : (i % 5) * 0.0006), p.lon + (c.lat ? 0 : (i % 3) * 0.0009)];
     const bulle = document.createElement("div");
     bulle.append(nomGroupe(groupeDe(c)) + " : " + c.adresse, navigation(c));
+    if (enTournees()) bulle.append(choixLivreur(c));
     const repere = L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
       html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
     if (c.tournee) repere.getElement().style.background = COULEURS[(c.tournee - 1) % COULEURS.length];
@@ -478,6 +557,7 @@ function afficherListe() {
     x.setAttribute("aria-label", "Supprimer ce colis");
     x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
     li.append(t, x);
+    if (enTournees()) li.append(choixLivreur(c));
     if (!depot) li.append(navigation(c));
     $("liste").append(li);
   });
@@ -730,15 +810,30 @@ $("chercher").onclick = chercher;
 $("creer").onclick = () => {
   const places = colis.filter(position);
   const k = Math.max(1, Math.min(10, Math.floor(Number($("nb").value)) || 1));
+  const critere = $("critere").value;
   if (!places.length) { $("info").textContent = "Scannez d'abord des colis."; return; }
-  const g = regrouper(places.map(position), k, $("egal").checked);
-  colis.forEach(c => delete c.tournee);
-  places.forEach((c, i) => c.tournee = g[i] + 1);
+  if (critere === "temps" && !depart) { $("info").textContent = "Indiquez d'abord le point de départ (le dépôt)."; return; }
+  colis.forEach(c => { delete c.tournee; delete c.ordre; });
+  if (critere === "temps") {
+    partagerTemps(ordonner(places), k).forEach((m, j) => m.forEach(c => c.tournee = j + 1));
+  } else {
+    const g = regrouper(places.map(position), k, critere === "nombre");
+    places.forEach((c, i) => c.tournee = g[i] + 1);
+  }
   filtre = null;
-  const attente = colis.filter(c => !c.cherche).length;
-  $("info").textContent = places.length + " colis répartis." +
-    (attente ? " " + attente + " positions encore en recherche : recommencez dans un instant." : "") +
-    (colis.length > places.length ? " " + (colis.length - places.length) + " sans position." : "");
+  // combien de livreurs faudrait-il pour rester sous 10 h ?
+  let message = places.length + " colis répartis.";
+  if (depart) {
+    const durees = [...new Set(places.map(c => c.tournee))].map(n => minutesTournee(ordonner(places.filter(c => c.tournee === n))));
+    if (Math.max(...durees) > MAX_MINUTES) {
+      const route = ordonner(places);
+      let n = k + 1;
+      while (n < 30 && partagerTemps(route, n).some(m => minutesTournee(m) > MAX_MINUTES)) n++;
+      message += n < 30 ? " Attention : plus de 10 h. Il faudrait environ " + n + " livreurs." : " Attention : des tournées dépassent 10 h.";
+    }
+  }
+  if (colis.length > places.length) message += " " + (colis.length - places.length) + " sans position.";
+  $("info").textContent = message;
   afficherListe();
 };
 $("effacer").onclick = () => {
