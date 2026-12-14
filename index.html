@@ -3,36 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tri colis</title>
+<title>Neargo Tri colis</title>
+<meta name="theme-color" content="#14844a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
- body{font:17px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:16px;background:#eef0f3;color:#141922}
- button,label.btn,input,textarea{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:12px;border-radius:8px;border:1px solid #aab}
- button,label.btn{display:block;text-align:center;background:#1f4fd8;color:#fff;border:0;font-weight:700}
+ :root{--vert:#14844a;--fonce:#0b5a31;--clair:#e3f3ea}
+ body{font:17px/1.45 system-ui,sans-serif;max-width:32rem;margin:auto;padding:0 16px 32px;background:#f3f6f4;color:#13201a}
+ header{background:var(--vert);margin:0 -16px 16px;padding:20px 16px 16px;text-align:center;color:#fff;border-radius:0 0 24px 24px}
+ header img{width:190px;max-width:70%}
+ header h1{margin:8px 0 0;font-size:1rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase}
+ h2{margin:28px 0 8px;font-size:1.15rem;color:var(--fonce);border-bottom:3px solid var(--vert);padding-bottom:4px}
+ button,label.btn,input,textarea{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:13px;border-radius:12px;border:1px solid #bfd3c7;background:#fff}
+ button,label.btn{display:block;text-align:center;background:var(--vert);color:#fff;border:0;font-weight:700}
+ button:active,label.btn:active{background:var(--fonce)}
+ label.btn{padding:20px;font-size:1.1rem}
  label.btn input{display:none}
- #zone{font-size:3.4rem;font-weight:800}
- #alerte{background:#ffd23f;padding:10px;border-radius:8px}
+ #ici,#effacer,#vider{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
+ #zone{font-size:3.4rem;font-weight:800;text-align:center;color:var(--vert)}
+ #alerte{background:#ffd23f;padding:12px;border-radius:12px}
  #alerte:empty{display:none}
- #carte{height:65vh;border-radius:8px;z-index:0}
+ #carte{height:60vh;border-radius:16px;z-index:0}
  #filtres{display:flex;flex-wrap:wrap;gap:6px}
- #filtres button{width:auto;margin:0;padding:8px 12px;background:#dde;color:#141922}
- #filtres button[aria-pressed="true"]{background:#1f4fd8;color:#fff}
- .point{background:#1f4fd8;color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:24px;font-weight:700;font-size:14px}
- .point.voisin{background:#ffd23f;color:#141922}
- .point.approx{border:2px dashed #141922}
+ #filtres button{width:auto;margin:0;padding:8px 12px;background:var(--clair);color:var(--fonce)}
+ #filtres button[aria-pressed="true"]{background:var(--vert);color:#fff}
+ .point{background:var(--vert);color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:24px;font-weight:700;font-size:14px}
+ .point.voisin{background:#ffd23f;color:#13201a}
+ .point.approx{border:2px dashed #13201a}
  #liste{list-style:none;padding:0}
- #liste li{display:flex;gap:8px;align-items:center;border-bottom:1px solid #ccd}
- #liste span{flex:1;min-width:0;overflow-wrap:anywhere}
- #liste button{width:auto;background:#dde;color:#141922}
- #liste li{flex-wrap:wrap;padding:6px 0}
- #liste span{flex-basis:70%}
+ #liste li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-radius:14px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 4px #0002}
+ #liste span{flex:1;flex-basis:70%;min-width:0;overflow-wrap:anywhere}
+ #liste button{width:auto;margin:0;background:var(--clair);color:var(--fonce)}
  .nav{display:flex;gap:8px;width:100%}
- .nav a{flex:1;text-align:center;padding:12px;border-radius:8px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
- .nav a.maps{background:#dde;color:#141922}
+ .nav a{flex:1;text-align:center;padding:12px;border-radius:10px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
+ .nav a.maps{background:var(--clair);color:var(--fonce)}
 </style>
 </head>
 <body>
-<h1>Tri colis</h1>
+<header><img src="logo.png" alt="NG Neargo Parcel"><h1>Tri colis</h1></header>
 <p id="etat">Chargement des codes postaux…</p>
 
 <label>Point de départ <input type="text" id="depart" placeholder="Adresse du dépôt"></label>
@@ -162,7 +172,7 @@ let colis = [];
 try { colis = JSON.parse(localStorage.getItem("colis") || "[]"); } catch (e) {}
 
 // ----- Tournées : regrouper les colis proches -----
-const COULEURS = ["#1f4fd8", "#c62828", "#2e7d32", "#6a1b9a", "#e65100", "#00838f", "#ad1457", "#4e342e", "#37474f", "#827717"];
+const COULEURS = ["#14844a", "#c62828", "#1f4fd8", "#6a1b9a", "#e65100", "#00838f", "#ad1457", "#4e342e", "#37474f", "#827717"];
 
 function regrouper(points, k, egal) {
   k = Math.min(k, points.length);
