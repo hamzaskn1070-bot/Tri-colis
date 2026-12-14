@@ -136,6 +136,13 @@
   <button id="creer">Créer les tournées</button>
   <button id="effacer">Annuler les tournées</button>
   <p id="info" role="status"></p>
+  <details>
+    <summary>⚙️ Kardinal (tournées calculées par la route)</summary>
+    <input type="url" id="relais" placeholder="Adresse du relais (https://….workers.dev)" aria-label="Adresse du relais">
+    <input type="password" id="codeEquipe" placeholder="Code d'équipe" aria-label="Code d'équipe">
+    <button id="kardinal">Créer les tournées avec Kardinal</button>
+    <p id="infoKardinal" role="status"></p>
+  </details>
   <div id="dispatch"></div>
 </section>
 
@@ -383,7 +390,8 @@ function dessinerDispatch() {
   $("dispatch").textContent = "";
   const numeros = [...new Set(colis.map(c => c.tournee).filter(Boolean))].sort((a, b) => a - b);
   for (const n of numeros) {
-    const liste = ordonner(colis.filter(c => c.tournee === n));
+    const groupe = colis.filter(c => c.tournee === n);
+    const liste = groupe.every(c => c.ordre !== undefined) ? groupe.sort((a, b) => a.ordre - b.ordre) : ordonner(groupe);
     const bloc = document.createElement("div");
     bloc.className = "tour";
     bloc.style.borderColor = COULEURS[(n - 1) % COULEURS.length];
@@ -872,6 +880,63 @@ $("optimiser").onclick = async () => {
     const t = r.trips[0];
     info("Trajet complet avec retour : " + Math.round(t.distance / 1000) + " km, environ " + duree(t.duration) + " de conduite.");
   } catch (e) { info("Calcul impossible. Le classement à vol d'oiseau est conservé."); }
+};
+
+// ----- Kardinal, par l'intermédiaire du relais (la clé n'est jamais dans cette page) -----
+for (const id of ["relais", "codeEquipe"]) {
+  try { $(id).value = localStorage.getItem(id) || ""; } catch (e) {}
+  $(id).onchange = () => { try { localStorage.setItem(id, $(id).value.trim()); } catch (e) {} };
+}
+$("kardinal").onclick = async () => {
+  const info = t => { $("infoKardinal").textContent = t; };
+  const relais = $("relais").value.trim(), code = $("codeEquipe").value.trim();
+  const k = Math.max(1, Math.min(10, Math.floor(Number($("nb").value)) || 1));
+  if (!relais.startsWith("https://") || !code) return info("Indiquez l'adresse du relais et le code d'équipe.");
+  if (!depart) return info("Indiquez d'abord le point de départ (le dépôt).");
+  // un arrêt par client
+  const groupes = new Map();
+  for (const c of colis.filter(position)) groupes.set(client(c), [...(groupes.get(client(c)) || []), c]);
+  const clients = [...groupes.values()];
+  if (!clients.length) return info("Scannez d'abord des colis.");
+  if (clients.length > 500) return info("500 arrêts au maximum.");
+  const appeler = async (chemin, options = {}) => {
+    const rep = await fetch(relais.replace(/\/+$/, "") + chemin, { ...options,
+      headers: { "Content-Type": "application/json", "X-Code-Equipe": code } });
+    const r = await rep.json();
+    if (r.erreur) throw new Error(r.erreur);
+    return r;
+  };
+  $("kardinal").disabled = true;
+  try {
+    info("Envoi à Kardinal…");
+    const cree = await appeler("/", { method: "POST", body: JSON.stringify({
+      livreurs: k, depart: { lat: depart.lat, lon: depart.lon },
+      arrets: clients.map((g, i) => ({ id: i, lat: position(g[0]).lat, lon: position(g[0]).lon,
+        secondes: (minutesArret() + (g.length - 1) * MINUTES_EN_PLUS) * 60 })) }) });
+    const id = cree.item?.id || cree.id || cree.planId;
+    if (!id) throw new Error("réponse inattendue");
+    info("Kardinal calcule, environ 40 secondes…");
+    let solution = null;
+    await new Promise(ok => setTimeout(ok, 35000));
+    for (let essai = 0; essai < 20 && !solution; essai++) {
+      const r = await appeler("/?id=" + encodeURIComponent(id));
+      const contenu = r.item || r;
+      if (contenu.tours) solution = contenu;
+      else await new Promise(ok => setTimeout(ok, 3000));
+    }
+    if (!solution) throw new Error("pas de solution reçue");
+    colis.forEach(c => { delete c.tournee; delete c.ordre; });
+    for (const t of solution.tours) {
+      const n = Number(t.resourceId.split("-")[1]);
+      t.wayPoints.filter(w => w.type === "stop").forEach((w, rang) =>
+        (clients[Number(w.stopId)] || []).forEach(c => { c.tournee = n; c.ordre = rang; }));
+    }
+    filtre = null;
+    afficherListe();
+    const oublies = colis.filter(c => !c.tournee).length;
+    info("Tournées créées par Kardinal." + (oublies ? " " + oublies + " colis non placés (plus de 10 h ou sans position)." : ""));
+  } catch (e) { info("Échec : " + e.message); }
+  $("kardinal").disabled = false;
 };
 
 // deux appuis pour vider, contre les erreurs
