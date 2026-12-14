@@ -39,6 +39,15 @@
  .nav{display:flex;gap:8px;width:100%}
  .nav a{flex:1;text-align:center;padding:12px;border-radius:10px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
  .nav a.maps{background:var(--clair);color:var(--fonce)}
+ #camera{position:relative;width:100%;aspect-ratio:3/4;max-height:60vh;overflow:hidden;border-radius:16px;background:#000}
+ #video{width:100%;height:100%;object-fit:cover}
+ #cadre{position:absolute;left:5%;width:90%;top:33%;height:34%;border:3px solid #fff;border-radius:12px;box-shadow:0 0 0 999px #0007}
+ #capturer{padding:22px;font-size:1.3rem}
+ #resultat{background:#fff;border:3px solid var(--vert);border-radius:14px;padding:10px;text-align:center;font-weight:700}
+ #resultat:empty{display:none}
+ #resultat b{display:block;font-size:2.4rem;color:var(--vert)}
+ #illisibles img{width:100%;border-radius:10px}
+ #arreter{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
 </style>
 </head>
 <body>
@@ -48,6 +57,16 @@
 <label>Point de départ <input type="text" id="depart" placeholder="Adresse du dépôt"></label>
 <button id="ici">Utiliser ma position</button>
 <p id="infoDepart" role="status"></p>
+
+<button id="demarrer">Scanner à la chaîne</button>
+<div id="scanner" hidden>
+  <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
+  <button id="capturer">Capturer l'adresse</button>
+  <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre.</p>
+  <div id="resultat" aria-live="assertive"></div>
+  <button id="arreter">Fermer la caméra</button>
+</div>
+<div id="illisibles"></div>
 
 <label class="btn">Photographier l'adresse du destinataire
   <input type="file" id="photo" accept="image/*" capture="environment">
@@ -445,6 +464,95 @@ function chercher() {
   afficherListe();
   calculerRoute(dernier);
 }
+
+// ----- Scan à la chaîne : la caméra reste ouverte, la lecture se fait à la suite -----
+let flux = null, numero = 0, enAttente = 0, file = Promise.resolve();
+
+function fermerCamera() {
+  if (flux) flux.getTracks().forEach(t => t.stop());
+  flux = null;
+  $("scanner").hidden = true;
+  $("demarrer").hidden = false;
+}
+
+$("demarrer").onclick = async () => {
+  try {
+    flux = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    $("video").srcObject = flux;
+    $("scanner").hidden = false;
+    $("demarrer").hidden = true;
+    preparerLecteur().catch(() => {});
+  } catch (e) {
+    $("etat").textContent = "Caméra refusée ou indisponible. Utilisez le bouton Photographier.";
+  }
+};
+$("arreter").onclick = fermerCamera;
+document.addEventListener("visibilitychange", () => { if (document.hidden) fermerCamera(); });
+
+// découpe uniquement ce qui est dans le cadre
+function decouper() {
+  const v = $("video"), zoneVue = $("camera").getBoundingClientRect(), c = $("cadre").getBoundingClientRect();
+  const e = Math.max(zoneVue.width / v.videoWidth, zoneVue.height / v.videoHeight);
+  const x = (c.left - zoneVue.left + (v.videoWidth * e - zoneVue.width) / 2) / e;
+  const y = (c.top - zoneVue.top + (v.videoHeight * e - zoneVue.height) / 2) / e;
+  const img = document.createElement("canvas");
+  img.width = c.width / e; img.height = c.height / e;
+  img.getContext("2d").drawImage(v, x, y, img.width, img.height, 0, 0, img.width, img.height);
+  return img;
+}
+
+function suivi() {
+  $("attente").textContent = enAttente ? enAttente + " photo(s) en lecture. Vous pouvez continuer." : "Placez l'adresse du destinataire dans le cadre.";
+}
+
+function mettreDeCote(n, image) {
+  const boite = document.createElement("div");
+  const titre = document.createElement("p");
+  titre.textContent = "Photo " + n + " illisible : tapez l'adresse.";
+  const vue = document.createElement("img");
+  vue.src = image.toDataURL("image/jpeg", 0.7); vue.alt = "Photo " + n;
+  const champ = document.createElement("input");
+  champ.type = "text"; champ.placeholder = "Rue, numéro, code postal, localité";
+  const ok = document.createElement("button");
+  ok.textContent = "Valider";
+  ok.onclick = () => {
+    if (!trouverCP(champ.value)) { titre.textContent = "Photo " + n + " : il manque le code postal."; return; }
+    $("texte").value = champ.value; dernier = null; chercher(); boite.remove();
+  };
+  const non = document.createElement("button");
+  non.textContent = "Ignorer cette photo";
+  non.onclick = () => boite.remove();
+  boite.append(titre, vue, champ, ok, non);
+  $("illisibles").append(boite);
+}
+
+$("capturer").onclick = () => {
+  if (!$("video").videoWidth) return;
+  const image = decouper(), n = ++numero;
+  enAttente++; suivi();
+  if (navigator.vibrate) navigator.vibrate(40);
+  file = file.then(async () => {
+    let r = null;
+    try {
+      const { data } = await (await preparerLecteur()).recognize(await preparer(image));
+      r = extraire(data.text, cp => !codes.size || codes.has(cp));
+    } catch (e) {}
+    enAttente--; suivi();
+    $("resultat").textContent = "";
+    const gros = document.createElement("b");
+    if (r) {
+      $("texte").value = r.adresse; dernier = null; chercher();
+      gros.textContent = "Zone " + zone(r.cp);
+      $("resultat").append("Photo " + n, gros, r.adresse);
+    } else {
+      gros.textContent = "Illisible";
+      $("resultat").append("Photo " + n, gros, "À corriger plus bas, ou reprenez-la.");
+      mettreDeCote(n, image);
+      if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
+    }
+  }).catch(() => {});
+};
 
 $("photo").onchange = async e => {
   const image = e.target.files[0];
