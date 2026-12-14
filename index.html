@@ -132,7 +132,7 @@
       <option value="nombre">le nombre de colis</option>
       <option value="geo">la géographie seulement</option>
     </select></label>
-  <label>Minutes par colis (arrêt et livraison) <input type="number" id="parColis" min="1" max="30" value="4" inputmode="numeric"></label>
+  <label>Minutes par arrêt (un client) <input type="number" id="parColis" min="1" max="30" value="5" inputmode="numeric"></label>
   <button id="creer">Créer les tournées</button>
   <button id="effacer">Annuler les tournées</button>
   <p id="info" role="status"></p>
@@ -298,12 +298,16 @@ const nomGroupe = g => !enTournees() ? "Zone " + g : g ? nomTournee(g) : "Sans t
 
 // ----- Temps de travail (estimation) -----
 const MAX_MINUTES = 600;
-const minutesColis = () => Math.max(1, Number($("parColis").value) || 4);
+const minutesArret = () => Math.max(1, Number($("parColis").value) || 5);
+const MINUTES_EN_PLUS = 0.5; // chaque colis supplémentaire chez le même client
+const client = c => c.adresse.toLowerCase().replace(/[^a-zà-ÿ0-9]/g, "");
+const nbArrets = liste => new Set(liste.map(client)).size;
 // route = vol d'oiseau + 30 %, à 50 km/h de moyenne
 const conduite = (a, b) => distance(a, b) * 1.3 / 50 * 60;
 function minutesTournee(liste) { // liste déjà dans l'ordre de passage
   const pts = liste.map(position).filter(Boolean);
-  let m = liste.length * minutesColis();
+  const arrets = nbArrets(liste);
+  let m = arrets * minutesArret() + (liste.length - arrets) * MINUTES_EN_PLUS;
   let ici = depart || pts[0];
   for (const p of pts) { m += conduite(ici, p); ici = p; }
   if (depart && pts.length) m += conduite(ici, depart); // retour au dépôt
@@ -313,16 +317,22 @@ const heures = m => { m = Math.round(m / 5) * 5; return Math.floor(m / 60) + " h
 
 // coupe le grand trajet en k morceaux de durée la plus égale possible
 function partagerTemps(route, k) {
+  // tous les colis d'un même client à la suite
+  const parClient = new Map();
+  for (const c of route) parClient.set(client(c), [...(parClient.get(client(c)) || []), c]);
+  route = [...parClient.values()].flat();
   const couper = limite => {
     const morceaux = [];
     let debut = 0, cumul = 0;
     route.forEach((c, i) => {
       const p = position(c);
-      const avec = i === debut ? conduite(depart, p) + minutesColis()
-        : cumul + conduite(position(route[i - 1]), p) + minutesColis();
+      // même client que le colis précédent : on ne coupe pas
+      if (i > debut && client(c) === client(route[i - 1])) { cumul += MINUTES_EN_PLUS; return; }
+      const avec = i === debut ? conduite(depart, p) + minutesArret()
+        : cumul + conduite(position(route[i - 1]), p) + minutesArret();
       if (i > debut && avec + conduite(p, depart) > limite) {
         morceaux.push(route.slice(debut, i));
-        debut = i; cumul = conduite(depart, p) + minutesColis();
+        debut = i; cumul = conduite(depart, p) + minutesArret();
       } else cumul = avec;
     });
     morceaux.push(route.slice(debut));
@@ -352,7 +362,10 @@ function choixLivreur(c) {
     const nouveau = Number(menu.value), ancien = c.tournee || 0;
     // les trajets des deux livreurs sont à recalculer
     colis.forEach(o => { if ([ancien, nouveau].includes(o.tournee || 0)) delete o.ordre; });
-    if (nouveau) c.tournee = nouveau; else delete c.tournee;
+    for (const o of colis.filter(o => client(o) === client(c))) {
+      delete o.ordre;
+      if (nouveau) o.tournee = nouveau; else delete o.tournee;
+    }
     afficherListe();
   };
   return menu;
@@ -376,7 +389,7 @@ function dessinerDispatch() {
     bloc.style.borderColor = COULEURS[(n - 1) % COULEURS.length];
     const titre = document.createElement("strong");
     const duree_ = minutesTournee(liste);
-    titre.textContent = nomTournee(n) + " : " + liste.length + " colis, environ " + heures(duree_);
+    titre.textContent = nomTournee(n) + " : " + liste.length + " colis, " + nbArrets(liste) + " arrêts, environ " + heures(duree_);
     const alerte = document.createElement("p");
     if (duree_ > MAX_MINUTES) { alerte.className = "trop"; alerte.textContent = "Dépasse 10 h : retirez des colis ou ajoutez un livreur."; }
     const parCode = {};
