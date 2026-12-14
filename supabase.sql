@@ -36,3 +36,8 @@ create function public.publier(lignes jsonb) returns void language sql security 
 $$;
 revoke execute on function public.publier(jsonb) from public, anon;
 grant execute on function public.publier(jsonb) to authenticated;
+
+-- efface chaque nuit les adresses de plus de 6 mois
+create extension if not exists pg_cron;
+select cron.schedule('effacer-colis', '0 2 * * *',
+  $$delete from public.colis where jour < current_date - interval '6 months'$$);
