@@ -53,64 +53,97 @@
  .mode input,#egal{width:auto}
  .tour{background:#fff;border-radius:14px;padding:12px;margin:10px 0;border-left:8px solid var(--vert)}
  .tour li{overflow-wrap:anywhere}
+ header{display:flex;align-items:center;justify-content:space-between;padding:10px 20px}
+ section>details:first-child{border:0;margin:0;padding:0}
+ header img{width:96px}
+ header h1{margin:0}
+ #onglets{display:flex;gap:8px;position:sticky;top:0;z-index:1000;background:#f3f6f4;padding:6px 0}
+ #onglets button{flex:1;margin:0;background:#fff;color:var(--fonce);border:2px solid var(--vert);font-size:1.1rem}
+ #onglets button[aria-pressed="true"]{background:var(--vert);color:#fff}
+ #onglets small{display:block;font-weight:400;font-size:.75rem}
+ section{background:#fff;border-radius:18px;padding:14px;margin:12px 0;box-shadow:0 1px 6px #0001}
+ section h2{margin:0 0 8px;border:0;padding:0;font-size:1.1rem}
+ section p{margin:8px 0}
+ details{border-top:1px solid #e1e9e4;padding:8px 0 0;margin-top:8px}
+ summary{cursor:pointer;font-weight:700;color:var(--fonce);padding:6px 0}
+ #zone:empty,#route:empty,#dispatch:empty,#info:empty,#infoRecu:empty,#infoDepart:empty{display:none}
+ #etat,.aide{font-size:.85rem;color:#5a6b61}
+ #demarrer{padding:22px;font-size:1.2rem}
+ #liste li{box-shadow:none;border:1px solid #e1e9e4}
+ #liste:empty::after{content:"Aucun colis scanné.";color:#5a6b61}
+ body:not(.depot) #sectionTournees{display:none}
 </style>
 </head>
 <body>
 <header><img src="logo.svg" alt="NG Neargo Parcel"><h1>Tri colis</h1></header>
-<label class="mode"><input type="checkbox" id="modeDepot"> Mode dépôt (beaucoup de colis, sans carte)</label>
-<p id="etat">Chargement des codes postaux…</p>
+<nav id="onglets">
+  <button id="ongletDepot" aria-pressed="false">📦 Dépôt<small>Trier les colis</small></button>
+  <button id="ongletRoute" aria-pressed="true">🚚 Livraison<small>Sur la route</small></button>
+</nav>
+<input type="checkbox" id="modeDepot" hidden>
 
-<div id="blocDepart">
-<label>Point de départ <input type="text" id="depart" placeholder="Adresse du dépôt"></label>
-<button id="ici">Utiliser ma position</button>
-<p id="infoDepart" role="status"></p>
-</div>
+<section>
+  <h2>Scanner un colis</h2>
+  <button id="demarrer">📷 Scanner à la chaîne</button>
+  <div id="scanner" hidden>
+    <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
+    <button id="capturer">Capturer l'adresse</button>
+    <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre.</p>
+    <div id="resultat" aria-live="assertive"></div>
+    <button id="arreter">Fermer la caméra</button>
+  </div>
+  <div id="illisibles"></div>
+  <details>
+    <summary>Autre façon : photo ou saisie à la main</summary>
+    <label class="btn">Photographier l'adresse
+      <input type="file" id="photo" accept="image/*" capture="environment">
+    </label>
+    <textarea id="texte" rows="2" placeholder="Rue, numéro, code postal, localité"></textarea>
+    <button id="chercher">Trouver la zone</button>
+  </details>
+  <div id="zone"></div>
+  <p id="route" role="status"></p>
+  <div id="alerte"></div>
+  <p id="etat" role="status">Chargement des codes postaux…</p>
+</section>
 
-<button id="demarrer">Scanner à la chaîne</button>
-<div id="scanner" hidden>
-  <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
-  <button id="capturer">Capturer l'adresse</button>
-  <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre.</p>
-  <div id="resultat" aria-live="assertive"></div>
-  <button id="arreter">Fermer la caméra</button>
-</div>
-<div id="illisibles"></div>
+<section id="blocDepart">
+  <details>
+    <summary>📍 Point de départ</summary>
+    <input type="text" id="depart" placeholder="Adresse du dépôt" aria-label="Point de départ">
+    <button id="ici">Utiliser ma position</button>
+    <p id="infoDepart" role="status"></p>
+  </details>
+  <details>
+    <summary>📥 Recevoir ma tournée</summary>
+    <textarea id="recu" rows="3" placeholder="Collez ici la liste reçue du dépôt"></textarea>
+    <button id="importer">Ajouter ces colis</button>
+    <p id="infoRecu" role="status"></p>
+  </details>
+</section>
 
-<label class="btn">Photographier l'adresse du destinataire
-  <input type="file" id="photo" accept="image/*" capture="environment">
-</label>
-<p>Cadrez seulement le bloc du destinataire.</p>
+<section id="sectionTournees">
+  <h2>Répartir entre les voitures</h2>
+  <label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
+  <label><input type="checkbox" id="egal" checked> Même nombre de colis par livreur</label>
+  <button id="creer">Créer les tournées</button>
+  <button id="effacer">Annuler les tournées</button>
+  <p id="info" role="status"></p>
+  <div id="dispatch"></div>
+</section>
 
-<textarea id="texte" rows="3" placeholder="Adresse (corrigez si nécessaire)"></textarea>
-<button id="chercher">Trouver la zone</button>
+<section id="sectionCarte">
+  <h2>Carte</h2>
+  <div id="filtres"></div>
+  <div id="carte"></div>
+  <p class="aide">Jaune : autre zone à proximité. Pointillés : position approximative.</p>
+</section>
 
-<div id="zone"></div>
-<p id="route" role="status"></p>
-<div id="alerte"></div>
-<h2>Tournées</h2>
-<label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
-<label><input type="checkbox" id="egal" checked style="width:auto"> Même nombre de colis par livreur</label>
-<button id="creer">Créer les tournées</button>
-<button id="effacer">Revenir aux zones postales</button>
-<p id="info" role="status"></p>
-
-<div id="dispatch"></div>
-
-<div id="sectionCarte">
-<h2>Carte</h2>
-<div id="filtres"></div>
-<div id="carte"></div>
-<p>Jaune : colis d'une autre zone à proximité. Bord en pointillés : position approximative (centre du code postal).</p>
-</div>
-
-<h2>Recevoir ma tournée</h2>
-<textarea id="recu" rows="3" placeholder="Collez ici la liste reçue du dépôt"></textarea>
-<button id="importer">Ajouter ces colis</button>
-<p id="infoRecu" role="status"></p>
-
-<h2>Colis du jour</h2>
-<ul id="liste"></ul>
-<button id="vider">Vider la liste</button>
+<section>
+  <h2>Colis du jour</h2>
+  <ul id="liste"></ul>
+  <button id="vider">Vider la liste</button>
+</section>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -681,6 +714,8 @@ $("vider").onclick = () => {
 
 function appliquerMode() {
   $("modeDepot").checked = depot;
+  $("ongletDepot").setAttribute("aria-pressed", depot);
+  $("ongletRoute").setAttribute("aria-pressed", !depot);
   document.body.classList.toggle("depot", depot);
   try { localStorage.setItem("mode", depot ? "depot" : "route"); } catch (e) {}
 }
@@ -691,6 +726,8 @@ $("modeDepot").onchange = () => {
   afficherListe();
   if (!depot && carte) carte.invalidateSize();
 };
+for (const [id, valeur] of [["ongletDepot", true], ["ongletRoute", false]])
+  $(id).onclick = () => { $("modeDepot").checked = valeur; $("modeDepot").onchange(); };
 // le livreur colle la liste reçue : ses colis apparaissent avec Waze et Maps
 $("importer").onclick = () => {
   const lignes = $("recu").value.split("\n").map(l => l.trim()).filter(l => trouverCP(l));
