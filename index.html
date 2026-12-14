@@ -48,15 +48,23 @@
  #resultat b{display:block;font-size:2.4rem;color:var(--vert)}
  #illisibles img{width:100%;border-radius:10px}
  #arreter{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
+ body.depot #sectionCarte,body.depot #blocDepart{display:none}
+ .mode{display:block;background:var(--clair);border-radius:12px;padding:12px;font-weight:700}
+ .mode input,#egal{width:auto}
+ .tour{background:#fff;border-radius:14px;padding:12px;margin:10px 0;border-left:8px solid var(--vert)}
+ .tour li{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <header><img src="logo.svg" alt="NG Neargo Parcel"><h1>Tri colis</h1></header>
+<label class="mode"><input type="checkbox" id="modeDepot"> Mode dépôt (beaucoup de colis, sans carte)</label>
 <p id="etat">Chargement des codes postaux…</p>
 
+<div id="blocDepart">
 <label>Point de départ <input type="text" id="depart" placeholder="Adresse du dépôt"></label>
 <button id="ici">Utiliser ma position</button>
 <p id="infoDepart" role="status"></p>
+</div>
 
 <button id="demarrer">Scanner à la chaîne</button>
 <div id="scanner" hidden>
@@ -80,16 +88,26 @@
 <p id="route" role="status"></p>
 <div id="alerte"></div>
 <h2>Tournées</h2>
-<label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="2" inputmode="numeric"></label>
+<label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
 <label><input type="checkbox" id="egal" checked style="width:auto"> Même nombre de colis par livreur</label>
 <button id="creer">Créer les tournées</button>
 <button id="effacer">Revenir aux zones postales</button>
 <p id="info" role="status"></p>
 
+<div id="dispatch"></div>
+
+<div id="sectionCarte">
 <h2>Carte</h2>
 <div id="filtres"></div>
 <div id="carte"></div>
 <p>Jaune : colis d'une autre zone à proximité. Bord en pointillés : position approximative (centre du code postal).</p>
+</div>
+
+<h2>Recevoir ma tournée</h2>
+<textarea id="recu" rows="3" placeholder="Collez ici la liste reçue du dépôt"></textarea>
+<button id="importer">Ajouter ces colis</button>
+<p id="infoRecu" role="status"></p>
+
 <h2>Colis du jour</h2>
 <ul id="liste"></ul>
 <button id="vider">Vider la liste</button>
@@ -233,12 +251,56 @@ const enTournees = () => colis.some(c => c.tournee);
 const groupeDe = c => enTournees() ? c.tournee || 0 : zone(c.cp);
 const nomGroupe = g => !enTournees() ? "Zone " + g : g ? "Tournée " + g : "Sans tournée";
 
+// ----- Mode dépôt : aucune adresse envoyée aux services de carte -----
+let depot = false;
+try { depot = localStorage.getItem("mode") === "depot"; } catch (e) {}
+
+const texteTournee = (n, liste) => "Tournée " + n + " (" + liste.length + " colis)\n" + liste.map(c => c.adresse).join("\n");
+
+// une carte par voiture : codes postaux à charger, liste à envoyer
+function dessinerDispatch() {
+  $("dispatch").textContent = "";
+  const numeros = [...new Set(colis.map(c => c.tournee).filter(Boolean))].sort((a, b) => a - b);
+  for (const n of numeros) {
+    const liste = colis.filter(c => c.tournee === n).sort((a, b) => a.cp - b.cp || a.adresse.localeCompare(b.adresse));
+    const bloc = document.createElement("div");
+    bloc.className = "tour";
+    bloc.style.borderColor = COULEURS[(n - 1) % COULEURS.length];
+    const titre = document.createElement("strong");
+    titre.textContent = "Tournée " + n + " : " + liste.length + " colis";
+    const parCode = {};
+    for (const c of liste) parCode[c.cp] = (parCode[c.cp] || 0) + 1;
+    const codesTour = document.createElement("p");
+    codesTour.textContent = "Codes postaux : " + Object.entries(parCode).map(([cp, q]) => cp + " (" + q + ")").join(", ");
+    const envoyer = document.createElement("button");
+    envoyer.textContent = "Envoyer au livreur";
+    envoyer.onclick = async () => {
+      const texte = texteTournee(n, liste);
+      try {
+        if (navigator.share) await navigator.share({ text: texte });
+        else { await navigator.clipboard.writeText(texte); envoyer.textContent = "Liste copiée"; }
+      } catch (e) {
+        if (e.name !== "AbortError") envoyer.textContent = "Envoi impossible : ouvrez la liste et copiez-la";
+      }
+    };
+    const details = document.createElement("details");
+    const resume = document.createElement("summary");
+    resume.textContent = "Voir la liste";
+    const ul = document.createElement("ul");
+    for (const c of liste) { const li = document.createElement("li"); li.textContent = c.adresse; ul.append(li); }
+    details.append(resume, ul);
+    bloc.append(titre, codesTour, envoyer, details);
+    $("dispatch").append(bloc);
+  }
+}
+
 // ----- Carte -----
 let carte = null, couche = null, filtre = null; // filtre null = toutes les zones
 
 function position(c) { return c.lat ? c : codes.get(c.cp); }
 
 function dessinerCarte(recadrer) {
+  if (depot) return;
   if (!window.L) { $("carte").textContent = "Carte indisponible : vérifiez la connexion."; return; }
   if (!carte) {
     carte = L.map("carte").setView([50.6, 4.6], 8);
@@ -280,10 +342,10 @@ function dessinerCarte(recadrer) {
 // position exacte de l'adresse, une demande par seconde au maximum
 let enRecherche = false;
 async function localiser() {
-  if (enRecherche) return;
+  if (enRecherche || depot) return;
   enRecherche = true;
   let c;
-  while ((c = colis.find(o => !o.cherche))) {
+  while (!depot && (c = colis.find(o => !o.cherche))) {
     const rue = c.adresse.split(String(c.cp))[0]
       .replace(/\b(bte|boîte|boite|bus)\s*\w+/gi, "").replace(/,/g, " ").replace(/-(?=\d)/g, " ").trim();
     try {
@@ -322,7 +384,16 @@ function navigation(c) {
 
 function afficherListe() {
   $("liste").textContent = "";
-  trier().forEach((c, i) => {
+  dessinerDispatch();
+  const tous = trier();
+  const visibles = depot ? colis.slice(-5).reverse() : tous;
+  if (depot) {
+    const total = document.createElement("li");
+    total.textContent = colis.length + " colis scannés. Les 5 derniers :";
+    $("liste").append(total);
+  }
+  visibles.forEach(c => {
+    const i = tous.indexOf(c);
     const li = document.createElement("li");
     const t = document.createElement("span");
     t.textContent = (i + 1) + ". " + nomGroupe(groupeDe(c)) + " : " + c.adresse + (c.km !== undefined ? " (" + c.km + " km, " + c.min + ")" : "");
@@ -330,7 +401,8 @@ function afficherListe() {
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
     x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
-    li.append(t, x, navigation(c));
+    li.append(t, x);
+    if (!depot) li.append(navigation(c));
     $("liste").append(li);
   });
   enregistrer();
@@ -406,7 +478,7 @@ async function choisirDepart(point) {
   $("infoDepart").textContent = "Départ enregistré.";
   colis.forEach(c => { delete c.km; delete c.min; });
   afficherListe();
-  if (dernier) calculerRoute(dernier);
+  if (dernier && !depot) calculerRoute(dernier);
 }
 $("depart").value = depart ? depart.nom : "";
 $("depart").onchange = async () => {
@@ -459,10 +531,10 @@ function chercher() {
     $("alerte").style.whiteSpace = "pre-line";
     $("alerte").textContent = lignes.join("\n");
   }
-  dernier = colis.find(c => c.adresse === adresse);
+  dernier = depot ? null : colis.find(c => c.adresse === adresse);
   if (!dernier) colis.push(dernier = { adresse, cp });
   afficherListe();
-  calculerRoute(dernier);
+  if (!depot) calculerRoute(dernier);
 }
 
 // ----- Scan à la chaîne : la caméra reste ouverte, la lecture se fait à la suite -----
@@ -607,6 +679,31 @@ $("vider").onclick = () => {
   b.textContent = b.dataset.sur ? "Toucher encore pour tout effacer" : "Vider la liste";
 };
 
+function appliquerMode() {
+  $("modeDepot").checked = depot;
+  document.body.classList.toggle("depot", depot);
+  try { localStorage.setItem("mode", depot ? "depot" : "route"); } catch (e) {}
+}
+$("modeDepot").onchange = () => {
+  depot = $("modeDepot").checked;
+  appliquerMode();
+  $("route").textContent = "";
+  afficherListe();
+  if (!depot && carte) carte.invalidateSize();
+};
+// le livreur colle la liste reçue : ses colis apparaissent avec Waze et Maps
+$("importer").onclick = () => {
+  const lignes = $("recu").value.split("\n").map(l => l.trim()).filter(l => trouverCP(l));
+  if (!lignes.length) { $("infoRecu").textContent = "Aucune adresse avec un code postal."; return; }
+  depot = false; appliquerMode();
+  for (const adresse of lignes) colis.push({ adresse, cp: trouverCP(adresse) });
+  dernier = null;
+  $("recu").value = "";
+  $("infoRecu").textContent = lignes.length + " colis ajoutés.";
+  afficherListe();
+  if (carte) carte.invalidateSize();
+};
+appliquerMode();
 afficherListe();
 charger().then(() => dessinerCarte(true));
 if (window.Tesseract) preparerLecteur().catch(() => {});
