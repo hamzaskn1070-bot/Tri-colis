@@ -24,6 +24,11 @@
  #liste li{display:flex;gap:8px;align-items:center;border-bottom:1px solid #ccd}
  #liste span{flex:1;min-width:0;overflow-wrap:anywhere}
  #liste button{width:auto;background:#dde;color:#141922}
+ #liste li{flex-wrap:wrap;padding:6px 0}
+ #liste span{flex-basis:70%}
+ .nav{display:flex;gap:8px;width:100%}
+ .nav a{flex:1;text-align:center;padding:12px;border-radius:8px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
+ .nav a.maps{background:#dde;color:#141922}
 </style>
 </head>
 <body>
@@ -234,11 +239,7 @@ function dessinerCarte(recadrer) {
     // léger décalage pour ne pas superposer deux positions approximatives
     const lieu = [p.lat + (c.lat ? 0 : (i % 5) * 0.0006), p.lon + (c.lat ? 0 : (i % 3) * 0.0009)];
     const bulle = document.createElement("div");
-    const lien = document.createElement("a");
-    lien.textContent = "Itinéraire";
-    lien.href = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(c.adresse + ", Belgique");
-    lien.target = "_blank"; lien.rel = "noopener";
-    bulle.append(nomGroupe(groupeDe(c)) + " : " + c.adresse, document.createElement("br"), lien);
+    bulle.append(nomGroupe(groupeDe(c)) + " : " + c.adresse, navigation(c));
     const repere = L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
       html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
     if (c.tournee) repere.getElement().style.background = COULEURS[(c.tournee - 1) % COULEURS.length];
@@ -266,7 +267,7 @@ async function localiser() {
       }
       c.cherche = true;
     } catch (e) { break; }
-    if (colis.includes(c)) { enregistrer(); dessinerCarte(true); }
+    if (colis.includes(c)) afficherListe();
     await new Promise(ok => setTimeout(ok, 1100));
   }
   enRecherche = false;
@@ -274,6 +275,21 @@ async function localiser() {
 
 function trier() { return [...colis].sort((a, b) => (a.tournee || 0) - (b.tournee || 0) || a.cp - b.cp); }
 function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
+
+// boutons de navigation vers un colis
+function navigation(c) {
+  const adresse = encodeURIComponent(c.adresse + ", Belgique");
+  const boite = document.createElement("div");
+  boite.className = "nav";
+  for (const [nom, url, classe] of [
+    ["Waze", "https://waze.com/ul?" + (c.lat ? "ll=" + c.lat + "," + c.lon : "q=" + adresse) + "&navigate=yes", "waze"],
+    ["Maps", "https://www.google.com/maps/dir/?api=1&destination=" + adresse, "maps"]]) {
+    const a = document.createElement("a");
+    a.textContent = nom; a.className = classe; a.href = url; a.target = "_blank"; a.rel = "noopener";
+    boite.append(a);
+  }
+  return boite;
+}
 
 function afficherListe() {
   $("liste").textContent = "";
@@ -285,7 +301,7 @@ function afficherListe() {
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
     x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
-    li.append(t, x);
+    li.append(t, x, navigation(c));
     $("liste").append(li);
   });
   enregistrer();
