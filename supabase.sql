@@ -27,17 +27,12 @@ revoke all on public.profils, public.colis from anon, authenticated;
 grant select on public.profils to authenticated;
 grant select, insert, update, delete on public.colis to authenticated;
 
--- remplace la liste du jour en une seule fois
+-- remplace la liste du jour en une seule fois (les jours précédents sont gardés)
 create function public.publier(lignes jsonb) returns void language sql security invoker set search_path = '' as $$
-  delete from public.colis where id > 0;
+  delete from public.colis where jour = (now() at time zone 'Europe/Brussels')::date;
   insert into public.colis (tournee, ordre, adresse, cp, lat, lon)
     select tournee, ordre, adresse, cp, lat, lon
     from jsonb_to_recordset(lignes) as x(tournee int, ordre int, adresse text, cp int, lat double precision, lon double precision);
 $$;
 revoke execute on function public.publier(jsonb) from public, anon;
 grant execute on function public.publier(jsonb) to authenticated;
-
--- efface chaque nuit les adresses des jours précédents
-create extension if not exists pg_cron;
-select cron.schedule('effacer-colis', '0 2 * * *',
-  $$delete from public.colis where jour < (now() at time zone 'Europe/Brussels')::date$$);
