@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tri colis</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
  body{font:17px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:16px;background:#eef0f3;color:#141922}
  button,label.btn,input,textarea{font:inherit;width:100%;box-sizing:border-box;margin:6px 0;padding:12px;border-radius:8px;border:1px solid #aab}
@@ -12,6 +13,13 @@
  #zone{font-size:3.4rem;font-weight:800}
  #alerte{background:#ffd23f;padding:10px;border-radius:8px}
  #alerte:empty{display:none}
+ #carte{height:65vh;border-radius:8px;z-index:0}
+ #filtres{display:flex;flex-wrap:wrap;gap:6px}
+ #filtres button{width:auto;margin:0;padding:8px 12px;background:#dde;color:#141922}
+ #filtres button[aria-pressed="true"]{background:#1f4fd8;color:#fff}
+ .point{background:#1f4fd8;color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:24px;font-weight:700;font-size:14px}
+ .point.voisin{background:#ffd23f;color:#141922}
+ .point.approx{border:2px dashed #141922}
  #liste{list-style:none;padding:0}
  #liste li{display:flex;gap:8px;align-items:center;border-bottom:1px solid #ccd}
  #liste span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -32,10 +40,15 @@
 
 <div id="zone"></div>
 <div id="alerte"></div>
+<h2>Carte</h2>
+<div id="filtres"></div>
+<div id="carte"></div>
+<p>Jaune : colis d'une autre zone à proximité. Bord en pointillés : position approximative (centre du code postal).</p>
 <h2>Colis du jour</h2>
 <ul id="liste"></ul>
 <button id="vider">Vider la liste</button>
 
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
 // ----- Réglages -----
@@ -131,20 +144,96 @@ let dernier = null; // dernier colis affiché
 let colis = [];
 try { colis = JSON.parse(localStorage.getItem("colis") || "[]"); } catch (e) {}
 
+// ----- Carte -----
+let carte = null, couche = null, filtre = null; // filtre null = toutes les zones
+
+function position(c) { return c.lat ? c : codes.get(c.cp); }
+
+function dessinerCarte(recadrer) {
+  if (!window.L) { $("carte").textContent = "Carte indisponible : vérifiez la connexion."; return; }
+  if (!carte) {
+    carte = L.map("carte").setView([50.6, 4.6], 8);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(carte);
+    couche = L.layerGroup().addTo(carte);
+  }
+  const zones = [...new Set(colis.map(c => zone(c.cp)))].sort((a, b) => a - b);
+  if (!zones.includes(filtre)) filtre = null;
+  $("filtres").textContent = "";
+  for (const z of [null, ...zones]) {
+    const b = document.createElement("button");
+    b.textContent = z === null ? "Toutes" : z + " (" + colis.filter(c => zone(c.cp) === z).length + ")";
+    b.setAttribute("aria-pressed", z === filtre);
+    b.onclick = () => { filtre = z; dessinerCarte(true); };
+    $("filtres").append(b);
+  }
+  couche.clearLayers();
+  const choisis = colis.filter(c => filtre === null || zone(c.cp) === filtre).map(position).filter(Boolean);
+  const points = [];
+  trier().forEach((c, i) => {
+    const p = position(c);
+    if (!p) return;
+    const voisin = filtre !== null && zone(c.cp) !== filtre;
+    if (voisin && !choisis.some(q => distance(p, q) <= DISTANCE_MAX)) return;
+    // léger décalage pour ne pas superposer deux positions approximatives
+    const lieu = [p.lat + (c.lat ? 0 : (i % 5) * 0.0006), p.lon + (c.lat ? 0 : (i % 3) * 0.0009)];
+    const bulle = document.createElement("div");
+    const lien = document.createElement("a");
+    lien.textContent = "Itinéraire";
+    lien.href = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(c.adresse + ", Belgique");
+    lien.target = "_blank"; lien.rel = "noopener";
+    bulle.append("Zone " + zone(c.cp) + " : " + c.adresse, document.createElement("br"), lien);
+    L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
+      html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
+    points.push(lieu);
+  });
+  if (recadrer && points.length) carte.fitBounds(points, { padding: [30, 30], maxZoom: 14 });
+}
+
+// position exacte de l'adresse, une demande par seconde au maximum
+let enRecherche = false;
+async function localiser() {
+  if (enRecherche) return;
+  enRecherche = true;
+  let c;
+  while ((c = colis.find(o => !o.cherche))) {
+    const rue = c.adresse.split(String(c.cp))[0]
+      .replace(/\b(bte|boîte|boite|bus)\s*\w+/gi, "").replace(/,/g, " ").replace(/-(?=\d)/g, " ").trim();
+    try {
+      if (rue) {
+        const rep = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=be&street="
+          + encodeURIComponent(rue) + "&postalcode=" + c.cp);
+        if (!rep.ok) break;
+        const r = await rep.json();
+        if (r[0]) { c.lat = Number(r[0].lat); c.lon = Number(r[0].lon); }
+      }
+      c.cherche = true;
+    } catch (e) { break; }
+    if (colis.includes(c)) { enregistrer(); dessinerCarte(true); }
+    await new Promise(ok => setTimeout(ok, 1100));
+  }
+  enRecherche = false;
+}
+
+function trier() { return [...colis].sort((a, b) => a.cp - b.cp); }
+function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
+
 function afficherListe() {
   $("liste").textContent = "";
-  for (const c of [...colis].sort((a, b) => a.cp - b.cp)) {
+  trier().forEach((c, i) => {
     const li = document.createElement("li");
     const t = document.createElement("span");
-    t.textContent = "Zone " + zone(c.cp) + " : " + c.adresse;
+    t.textContent = (i + 1) + ". Zone " + zone(c.cp) + " : " + c.adresse;
     const x = document.createElement("button");
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
     x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
     li.append(t, x);
     $("liste").append(li);
-  }
-  try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {}
+  });
+  enregistrer();
+  dessinerCarte(true);
+  localiser();
 }
 
 function chercher() {
@@ -217,7 +306,7 @@ $("vider").onclick = () => {
 };
 
 afficherListe();
-charger();
+charger().then(() => dessinerCarte(true));
 if (window.Tesseract) preparerLecteur().catch(() => {});
 </script>
 </body>
