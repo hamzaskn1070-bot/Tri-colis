@@ -48,7 +48,7 @@
  #resultat b{display:block;font-size:2.4rem;color:var(--vert)}
  #illisibles img{width:100%;border-radius:10px}
  #arreter{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
- body.depot #sectionCarte,body.depot #blocRecevoir{display:none}
+ body.depot #sectionCarte,body.depot #blocRecevoir,body.depot #optimiser,body.depot #infoOrdre{display:none}
  .mode{display:block;background:var(--clair);border-radius:12px;padding:12px;font-weight:700}
  .mode input,#egal{width:auto}
  .tour{background:#fff;border-radius:14px;padding:12px;margin:10px 0;border-left:8px solid var(--vert)}
@@ -142,6 +142,8 @@
 <section>
   <h2>Colis du jour</h2>
   <p class="aide">Classés dans l'ordre de passage conseillé.</p>
+  <button id="optimiser">🛣️ Optimiser le trajet par la route</button>
+  <p id="infoOrdre" role="status"></p>
   <ul id="liste"></ul>
   <button id="vider">Vider la liste</button>
 </section>
@@ -433,7 +435,11 @@ function trier() {
   // au dépôt, sans tournées, un simple tri par code postal suffit
   if (depot && !enTournees()) return [...colis].sort((a, b) => a.cp - b.cp);
   const numeros = [...new Set(colis.map(c => c.tournee || 0))].sort((a, b) => a - b);
-  return numeros.flatMap(n => ordonner(colis.filter(c => (c.tournee || 0) === n)));
+  return numeros.flatMap(n => {
+    const groupe = colis.filter(c => (c.tournee || 0) === n);
+    // ordre calculé par la route, tant qu'aucun colis n'a été ajouté depuis
+    return groupe.every(c => c.ordre !== undefined) ? groupe.sort((a, b) => a.ordre - b.ordre) : ordonner(groupe);
+  });
 }
 function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
 
@@ -546,7 +552,7 @@ async function choisirDepart(point) {
   depart = point;
   try { localStorage.setItem("depart", JSON.stringify(point)); } catch (e) {}
   $("infoDepart").textContent = "Départ enregistré.";
-  colis.forEach(c => { delete c.km; delete c.min; });
+  colis.forEach(c => { delete c.km; delete c.min; delete c.ordre; });
   afficherListe();
   if (dernier && !depot) calculerRoute(dernier);
 }
@@ -739,6 +745,25 @@ $("effacer").onclick = () => {
   colis.forEach(c => delete c.tournee);
   filtre = null; $("info").textContent = "";
   afficherListe();
+};
+
+// ordre des arrêts selon les routes (service OSRM), retour au départ compris
+$("optimiser").onclick = async () => {
+  const info = t => { $("infoOrdre").textContent = t; };
+  if (!depart) return info("Indiquez d'abord le point de départ.");
+  const arrets = trier().filter(position);
+  if (arrets.length < 2) return info("Il faut au moins 2 colis.");
+  if (arrets.length > 99) return info("Plus de 99 colis : le classement à vol d'oiseau est conservé.");
+  if (arrets.some(c => !c.cherche)) return info("Adresses encore en recherche : réessayez dans un instant.");
+  info("Calcul du trajet…");
+  try {
+    const r = await osrm("/trip/v1/driving/" + [depart, ...arrets.map(position)].map(lonlat).join(";")
+      + "?source=first&roundtrip=true&overview=false");
+    arrets.forEach((c, i) => c.ordre = r.waypoints[i + 1].waypoint_index);
+    afficherListe();
+    const t = r.trips[0];
+    info("Trajet complet avec retour : " + Math.round(t.distance / 1000) + " km, environ " + duree(t.duration) + " de conduite.");
+  } catch (e) { info("Calcul impossible. Le classement à vol d'oiseau est conservé."); }
 };
 
 // deux appuis pour vider, contre les erreurs
