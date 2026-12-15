@@ -35,8 +35,13 @@
  .point.approx{border:2px dashed #13201a}
  #liste{list-style:none;padding:0}
  #liste li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-radius:14px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 4px #0002}
- #liste span{flex:1;flex-basis:70%;min-width:0;overflow-wrap:anywhere}
+ #liste span{flex:1;flex-basis:calc(100% - 120px);min-width:0;overflow-wrap:anywhere}
  #liste button{width:auto;margin:0;background:var(--clair);color:var(--fonce)}
+ #liste li.douteux{background:#fff4e0;border:2px solid #e8900c}
+ #liste li.douteux span::before{content:"⚠️ À vérifier : ";font-weight:700;color:#a35c00}
+ #liste li.verifier{background:#fff4e0;font-weight:700;color:#a35c00}
+ #liste input.correction{flex:1 1 100%;margin:0}
+ body.livreur .modifier{display:none}
  .nav{display:flex;gap:8px;width:100%}
  .nav a{flex:1;text-align:center;padding:12px;border-radius:10px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
  .nav a.maps{background:var(--clair);color:var(--fonce)}
@@ -157,7 +162,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 15/12, 14 h 40</p>
+<p class="aide" style="text-align:center">Version du 15/12, 23 h 00</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -488,8 +493,9 @@ async function localiser() {
           + encodeURIComponent(rue) + "&postalcode=" + c.cp);
         if (!rep.ok) break;
         const r = await rep.json();
-        if (r[0]) { c.lat = Number(r[0].lat); c.lon = Number(r[0].lon); }
-      }
+        if (r[0]) { c.lat = Number(r[0].lat); c.lon = Number(r[0].lon); delete c.douteux; }
+        else c.douteux = true; // rue introuvable : sans doute mal lue
+      } else c.douteux = true;
       c.cherche = true;
     } catch (e) { break; }
     if (colis.includes(c)) afficherListe();
@@ -566,6 +572,13 @@ function afficherListe() {
     total.textContent = colis.length + " colis scannés. Les 5 derniers :";
     $("liste").append(total);
   }
+  const douteux = colis.filter(c => c.douteux).length;
+  if (douteux) {
+    const avis = document.createElement("li");
+    avis.className = "verifier";
+    avis.textContent = "⚠️ " + douteux + (douteux > 1 ? " adresses à vérifier (en orange)" : " adresse à vérifier (en orange)") + ". Corrigez avec ✏️.";
+    $("liste").prepend(avis);
+  }
   visibles.forEach(c => {
     const i = tous.indexOf(c);
     const li = document.createElement("li");
@@ -575,7 +588,13 @@ function afficherListe() {
     x.textContent = "✕";
     x.setAttribute("aria-label", "Supprimer ce colis");
     x.onclick = () => { colis = colis.filter(o => o !== c); afficherListe(); };
-    li.append(t, x);
+    const m = document.createElement("button");
+    m.className = "modifier";
+    m.textContent = "✏️";
+    m.setAttribute("aria-label", "Corriger cette adresse");
+    m.onclick = () => corriger(c, li);
+    if (c.douteux) li.className = "douteux";
+    li.append(t, m, x);
     if (enTournees()) li.append(choixLivreur(c));
     if (!depot) li.append(navigation(c));
     $("liste").append(li);
@@ -583,6 +602,36 @@ function afficherListe() {
   enregistrer();
   dessinerCarte(true);
   localiser();
+}
+
+// correction d'une adresse (tous les colis du même client)
+function corriger(c, li) {
+  li.textContent = "";
+  const champ = document.createElement("input");
+  champ.className = "correction";
+  champ.value = c.adresse;
+  champ.setAttribute("aria-label", "Adresse corrigée");
+  const ok = document.createElement("button");
+  ok.textContent = "Enregistrer";
+  const non = document.createElement("button");
+  non.textContent = "Annuler";
+  const aide = document.createElement("small");
+  ok.onclick = () => {
+    const adresse = champ.value.trim().replace(/\s+/g, " ");
+    const cp = trouverCP(adresse);
+    if (!cp) { aide.textContent = "Il manque le code postal (4 chiffres)."; return; }
+    const ancienne = c.adresse;
+    for (const o of colis) if (o === c || o.adresse === ancienne) {
+      o.adresse = adresse; o.cp = cp;
+      for (const k of ["lat", "lon", "cherche", "douteux", "km", "min"]) delete o[k];
+    }
+    afficherListe();
+  };
+  non.onclick = afficherListe;
+  champ.onkeydown = e => { if (e.key === "Enter") ok.click(); };
+  li.className = "";
+  li.append(champ, ok, non, aide);
+  champ.focus();
 }
 
 // ----- Distances et temps par la route (OSRM, données OpenStreetMap) -----
