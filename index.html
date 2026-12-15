@@ -88,9 +88,10 @@
   <button id="demarrer">📷 Scanner à la chaîne</button>
   <div id="scanner" hidden>
     <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
-    <button id="capturer">Capturer l'adresse</button>
+    <button id="capturer">Capturer à la main</button>
+    <button id="encore" type="button" hidden>➕ Encore un colis à la même adresse</button>
     <button id="lampe" type="button" hidden>🔦 Lampe</button>
-    <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre.</p>
+    <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre : la capture est automatique.</p>
     <div id="resultat" aria-live="assertive"></div>
     <button id="arreter">Fermer la caméra</button>
   </div>
@@ -711,6 +712,7 @@ function chercher() {
 let flux = null, numero = 0, enAttente = 0, file = Promise.resolve();
 
 function fermerCamera() {
+  vue = null; $("encore").hidden = true;
   if (flux) flux.getTracks().forEach(t => t.stop());
   flux = null;
   $("scanner").hidden = true;
@@ -726,6 +728,7 @@ $("demarrer").onclick = async () => {
     $("scanner").hidden = false;
     $("demarrer").hidden = true;
     preparerLecteur().catch(() => {});
+    surveiller(flux);
   } catch (e) {
     $("etat").textContent = "Caméra refusée ou indisponible. Utilisez le bouton Photographier.";
   }
@@ -760,7 +763,7 @@ function decouper() {
 }
 
 function suivi() {
-  $("attente").textContent = enAttente ? enAttente + " photo(s) en lecture. Vous pouvez continuer." : "Placez l'adresse du destinataire dans le cadre.";
+  $("attente").textContent = enAttente ? enAttente + " photo(s) en lecture. Vous pouvez continuer." : "Placez l'adresse du destinataire dans le cadre : la capture est automatique.";
 }
 
 function mettreDeCote(n, image) {
@@ -784,6 +787,47 @@ function mettreDeCote(n, image) {
   $("illisibles").append(boite);
 }
 
+// ----- Capture automatique -----
+let vue = null; // adresse du colis encore devant la caméra
+const meme = (a, b) => (a.match(/\d+/g) || []).join() === (b.match(/\d+/g) || []).join() && ressemble(a, b);
+function ajouter(r, titre) {
+  $("texte").value = r.adresse; dernier = null; chercher();
+  vue = r.adresse;
+  const gros = document.createElement("b");
+  gros.textContent = "Zone " + zone(r.cp);
+  $("resultat").textContent = "";
+  $("resultat").append("✅ " + titre, gros, r.adresse);
+  $("encore").hidden = false;
+  $("encore").onclick = () => ajouter(r, "Colis " + (++numero) + " (même adresse)");
+  if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
+}
+async function surveiller(camera) {
+  let precedente = null, vides = 0;
+  while (flux === camera) {
+    await new Promise(ok => setTimeout(ok, 250));
+    if (flux !== camera || enAttente || !$("video").videoWidth) continue;
+    try {
+      const lecteurPret = await preparerLecteur();
+      const { data } = await lecteurPret.recognize(await preparer(decouper()));
+      if (flux !== camera || enAttente) continue;
+      const r = extraire(data.text, cp => !codes.size || codes.has(cp));
+      // il faut une rue et un numéro avant le code postal
+      if (!r || !/[a-zà-ÿ]{3,}.*\d.*\b\d{4}\b/i.test(r.adresse)) {
+        precedente = null;
+        if (++vides >= 2) vue = null; // l'étiquette est partie
+        continue;
+      }
+      vides = 0;
+      if (vue && meme(vue, r.adresse)) continue; // toujours le même colis
+      // lecture nette : on garde ; sinon il faut deux lectures identiques
+      if (data.confidence >= 80 || (precedente && meme(precedente, r.adresse))) {
+        precedente = null;
+        ajouter(r, "Colis " + (++numero));
+      } else precedente = r.adresse;
+    } catch (e) {}
+  }
+}
+
 $("capturer").onclick = () => {
   if (!$("video").videoWidth) return;
   const image = decouper(), n = ++numero;
@@ -799,7 +843,7 @@ $("capturer").onclick = () => {
     $("resultat").textContent = "";
     const gros = document.createElement("b");
     if (r) {
-      $("texte").value = r.adresse; dernier = null; chercher();
+      $("texte").value = r.adresse; dernier = null; chercher(); vue = r.adresse;
       gros.textContent = "Zone " + zone(r.cp);
       $("resultat").append("Photo " + n, gros, r.adresse);
     } else {
