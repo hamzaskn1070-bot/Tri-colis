@@ -187,7 +187,7 @@ function extraire(texte, existe) {
   const lignes = texte.replace(/-[ \t|_\])]*\n\s*/g, "").split("\n").map(l => l.trim()).filter(Boolean);
   let trouve = null;
   lignes.forEach((l, i) => {
-    for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}(?:[ -](?:[A-ZÀ-Ü]|sur\b|lez\b|les\b|aux\b|la\b|le\b|en\b|de\b)[A-Za-zÀ-ÿ'’-]*)*/g)) {
+    for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}(?:[ -](?:[A-ZÀ-Ü]|sur\b|lez\b|les\b|aan\b|op\b|ten\b|ter\b|bij\b|den\b|van\b|aux\b|la\b|le\b|en\b|de\b)[A-Za-zÀ-ÿ'’-]*)*/g)) {
       const cp = Number(m[1]);
       if (!existe(cp)) continue;
       const debut = l.slice(0, m.index + m[0].length);
@@ -742,10 +742,17 @@ function reglerCamera(piste) {
   let allumee = false;
   $("lampe").hidden = !possible.torch;
   $("lampe").textContent = "🔦 Lampe";
-  $("lampe").onclick = () => {
-    allumee = !allumee;
-    piste.applyConstraints({ advanced: [{ torch: allumee }] }).catch(() => {});
-    $("lampe").textContent = allumee ? "🔦 Éteindre la lampe" : "🔦 Lampe";
+  $("lampe").onclick = async () => {
+    try {
+      // certains Android n'allument la lampe qu'après cette demande
+      if (window.ImageCapture) await new ImageCapture(piste).getPhotoCapabilities().catch(() => {});
+      await piste.applyConstraints({ advanced: [{ torch: !allumee }] });
+      if (piste.getSettings().torch === allumee) throw new Error("sans effet");
+      allumee = !allumee;
+      $("lampe").textContent = allumee ? "🔦 Éteindre la lampe" : "🔦 Lampe";
+    } catch (e) {
+      $("attente").textContent = "La lampe ne répond pas sur ce téléphone (" + e.message + ").";
+    }
   };
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) fermerCamera(); });
