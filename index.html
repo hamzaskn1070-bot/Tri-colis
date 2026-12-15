@@ -22,6 +22,7 @@
  label.btn{padding:20px;font-size:1.1rem}
  label.btn input{display:none}
  #ici,#effacer,#vider{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
+ #infoOrdre{white-space:pre-line;font-weight:700}
  #zone{font-size:3.4rem;font-weight:800;text-align:center;color:var(--vert)}
  #alerte{background:#ffd23f;padding:12px;border-radius:12px}
  #alerte:empty{display:none}
@@ -192,7 +193,8 @@ function extraire(texte, existe) {
       if (!existe(cp)) continue;
       const debut = l.slice(0, m.index + m[0].length);
       const adresse = (m.index < 5 && i > 0 ? lignes[i - 1] + ", " + debut : debut)
-        .replace(/^[^A-ZÀ-Ü0-9]+/, "").replace(/[ -]+$/, "");
+        .replace(/[|\[\]_]+/g, "").replace(/(\s*,)+/g, ",").replace(/\s{2,}/g, " ")
+        .replace(/^[^A-ZÀ-Ü0-9'’]+/, "").replace(/[ ,-]+$/, "");
       trouve = { cp, adresse };
     }
   });
@@ -746,8 +748,16 @@ function reglerCamera(piste) {
     try {
       // certains Android n'allument la lampe qu'après cette demande
       if (window.ImageCapture) await new ImageCapture(piste).getPhotoCapabilities().catch(() => {});
-      await piste.applyConstraints({ advanced: [{ torch: !allumee }] });
-      if (piste.getSettings().torch === allumee) throw new Error("sans effet");
+      const torch = !allumee;
+      let erreur;
+      for (const demande of [{ advanced: [{ torch }] }, { torch }, { advanced: [{ torch, focusMode: "continuous" }] }]) {
+        try {
+          await piste.applyConstraints(demande);
+          erreur = piste.getSettings().torch === !torch ? new Error("sans effet") : null;
+        } catch (e) { erreur = e; }
+        if (!erreur) break;
+      }
+      if (erreur) throw erreur;
       allumee = !allumee;
       $("lampe").textContent = allumee ? "🔦 Éteindre la lampe" : "🔦 Lampe";
     } catch (e) {
@@ -819,7 +829,7 @@ async function surveiller(camera) {
       if (flux !== camera || enAttente) continue;
       const r = extraire(data.text, cp => !codes.size || codes.has(cp));
       // il faut une rue et un numéro avant le code postal
-      if (!r || !/[a-zà-ÿ]{3,}.*\d.*\b\d{4}\b/i.test(r.adresse)) {
+      if (!r || !/[a-zà-ÿ]{3,}.*\d.*\b\d{4}\b/i.test(r.adresse) || /\b\d{4} +[A-ZÀ-Ü][A-Za-zÀ-ÿ]*-[\s|\])]*$/.test(data.text)) {
         precedente = null;
         if (++vides >= 2) vue = null; // l'étiquette est partie
         continue;
@@ -927,18 +937,27 @@ $("optimiser").onclick = async () => {
   const info = t => { $("infoOrdre").textContent = t; };
   if (!depart) return info("Indiquez d'abord le point de départ.");
   const arrets = trier().filter(position);
-  if (arrets.length < 2) return info("Il faut au moins 2 colis.");
-  if (arrets.length > 99) return info("Plus de 99 colis : le classement à vol d'oiseau est conservé.");
+  if (!arrets.length) return info("Aucun colis à classer.");
   if (arrets.some(c => !c.cherche)) return info("Adresses encore en recherche : réessayez dans un instant.");
-  info("Calcul du trajet…");
-  try {
-    const r = await osrm("/trip/v1/driving/" + [depart, ...arrets.map(position)].map(lonlat).join(";")
-      + "?source=first&roundtrip=true&overview=false");
-    arrets.forEach((c, i) => c.ordre = r.waypoints[i + 1].waypoint_index);
-    afficherListe();
-    const t = r.trips[0];
-    info("Trajet complet avec retour : " + Math.round(t.distance / 1000) + " km, environ " + duree(t.duration) + " de conduite.");
-  } catch (e) { info("Calcul impossible. Le classement à vol d'oiseau est conservé."); }
+  // un trajet séparé pour chaque tournée
+  const tournees = [...new Set(arrets.map(c => c.tournee || 0))].sort((x, y) => x - y);
+  const lignes = [];
+  for (const [rang, n] of tournees.entries()) {
+    info("Calcul du trajet " + (rang + 1) + " sur " + tournees.length + "…");
+    const groupe = arrets.filter(c => (c.tournee || 0) === n);
+    const nom = n ? nomTournee(n) : "Trajet complet";
+    if (groupe.length > 99) { lignes.push(nom + " : plus de 99 colis, classement à vol d'oiseau conservé."); continue; }
+    try {
+      if (rang) await new Promise(ok => setTimeout(ok, 1100)); // service gratuit : pas trop de demandes
+      const r = await osrm("/trip/v1/driving/" + [depart, ...groupe.map(position)].map(lonlat).join(";")
+        + "?source=first&roundtrip=true&overview=false");
+      groupe.forEach((c, i) => c.ordre = r.waypoints[i + 1].waypoint_index);
+      const t = r.trips[0];
+      lignes.push(nom + " : " + Math.round(t.distance / 1000) + " km, environ " + duree(t.duration) + " de conduite, retour compris.");
+    } catch (e) { lignes.push(nom + " : calcul impossible, classement à vol d'oiseau conservé."); }
+  }
+  afficherListe();
+  info(lignes.join("\n"));
 };
 
 // deux appuis pour vider, contre les erreurs
