@@ -89,6 +89,7 @@
   <div id="scanner" hidden>
     <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
     <button id="capturer">Capturer l'adresse</button>
+    <button id="lampe" type="button" hidden>🔦 Lampe</button>
     <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre.</p>
     <div id="resultat" aria-live="assertive"></div>
     <button id="arreter">Fermer la caméra</button>
@@ -182,7 +183,7 @@ function trouverCP(texte) {
 
 // cherche "code postal + localité" dans le texte lu sur la photo
 function extraire(texte, existe) {
-  const lignes = texte.replace(/-[ \t]*\n\s*/g, "").split("\n").map(l => l.trim()).filter(Boolean);
+  const lignes = texte.replace(/-[ \t|_\])]*\n\s*/g, "").split("\n").map(l => l.trim()).filter(Boolean);
   let trouve = null;
   lignes.forEach((l, i) => {
     for (const m of l.matchAll(/\b([1-9]\d{3})[ ,]+[A-ZÀ-Ü][A-Za-zÀ-ÿ'’-]{2,}(?:[ -](?:[A-ZÀ-Ü]|sur\b|lez\b|les\b|aux\b|la\b|le\b|en\b|de\b)[A-Za-zÀ-ÿ'’-]*)*/g)) {
@@ -719,7 +720,8 @@ function fermerCamera() {
 $("demarrer").onclick = async () => {
   try {
     flux = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    reglerCamera(flux.getVideoTracks()[0]);
     $("video").srcObject = flux;
     $("scanner").hidden = false;
     $("demarrer").hidden = true;
@@ -729,6 +731,20 @@ $("demarrer").onclick = async () => {
   }
 };
 $("arreter").onclick = fermerCamera;
+
+// mise au point continue et lampe, si le téléphone le permet
+function reglerCamera(piste) {
+  const possible = piste.getCapabilities?.() || {};
+  if (possible.focusMode?.includes("continuous")) piste.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  let allumee = false;
+  $("lampe").hidden = !possible.torch;
+  $("lampe").textContent = "🔦 Lampe";
+  $("lampe").onclick = () => {
+    allumee = !allumee;
+    piste.applyConstraints({ advanced: [{ torch: allumee }] }).catch(() => {});
+    $("lampe").textContent = allumee ? "🔦 Éteindre la lampe" : "🔦 Lampe";
+  };
+}
 document.addEventListener("visibilitychange", () => { if (document.hidden) fermerCamera(); });
 
 // découpe uniquement ce qui est dans le cadre
