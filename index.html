@@ -191,7 +191,7 @@ function extraire(texte, existe) {
       const cp = Number(m[1]);
       if (!existe(cp)) continue;
       const debut = l.slice(0, m.index + m[0].length);
-      const adresse = (m.index < 5 && i > 0 ? lignes[i - 1] + ", " + debut : debut)
+      const adresse = (!/[A-Za-zÀ-ÿ]{3,}/.test(l.slice(0, m.index)) && i > 0 ? lignes[i - 1] + ", " + debut : debut)
         .replace(/[|\[\]_]+/g, "").replace(/(\s*,)+/g, ",").replace(/\s{2,}/g, " ")
         .replace(/^[^A-ZÀ-Ü0-9'’]+/, "").replace(/[ ,-]+$/, "");
       trouve = { cp, adresse };
