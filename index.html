@@ -91,7 +91,6 @@
     <div id="camera"><video id="video" playsinline muted autoplay></video><div id="cadre"></div></div>
     <button id="capturer">Capturer à la main</button>
     <button id="encore" type="button" hidden>➕ Encore un colis à la même adresse</button>
-    <button id="lampe" type="button" hidden>🔦 Lampe</button>
     <p id="attente" role="status">Placez l'adresse du destinataire dans le cadre : la capture est automatique.</p>
     <div id="resultat" aria-live="assertive"></div>
     <button id="arreter">Fermer la caméra</button>
@@ -202,9 +201,9 @@ function extraire(texte, existe) {
 }
 
 // réduit la photo et la met en gris pour faciliter la lecture
-async function preparer(fichier) {
+async function preparer(fichier, taille = 1800) {
   const img = await createImageBitmap(fichier);
-  const f = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const f = Math.min(1, taille / Math.max(img.width, img.height));
   const c = document.createElement("canvas");
   c.width = img.width * f; c.height = img.height * f;
   const ctx = c.getContext("2d");
@@ -737,33 +736,10 @@ $("demarrer").onclick = async () => {
 };
 $("arreter").onclick = fermerCamera;
 
-// mise au point continue et lampe, si le téléphone le permet
+// mise au point continue, si le téléphone le permet
 function reglerCamera(piste) {
-  const possible = piste.getCapabilities?.() || {};
-  if (possible.focusMode?.includes("continuous")) piste.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
-  let allumee = false;
-  $("lampe").hidden = !possible.torch;
-  $("lampe").textContent = "🔦 Lampe";
-  $("lampe").onclick = async () => {
-    try {
-      // certains Android n'allument la lampe qu'après cette demande
-      if (window.ImageCapture) await new ImageCapture(piste).getPhotoCapabilities().catch(() => {});
-      const torch = !allumee;
-      let erreur;
-      for (const demande of [{ advanced: [{ torch }] }, { torch }, { advanced: [{ torch, focusMode: "continuous" }] }]) {
-        try {
-          await piste.applyConstraints(demande);
-          erreur = piste.getSettings().torch === !torch ? new Error("sans effet") : null;
-        } catch (e) { erreur = e; }
-        if (!erreur) break;
-      }
-      if (erreur) throw erreur;
-      allumee = !allumee;
-      $("lampe").textContent = allumee ? "🔦 Éteindre la lampe" : "🔦 Lampe";
-    } catch (e) {
-      $("attente").textContent = "La lampe ne répond pas sur ce téléphone (" + e.message + ").";
-    }
-  };
+  if (piste.getCapabilities?.().focusMode?.includes("continuous"))
+    piste.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) fermerCamera(); });
 
@@ -825,7 +801,7 @@ async function surveiller(camera) {
     if (flux !== camera || enAttente || !$("video").videoWidth) continue;
     try {
       const lecteurPret = await preparerLecteur();
-      const { data } = await lecteurPret.recognize(await preparer(decouper()));
+      const { data } = await lecteurPret.recognize(await preparer(decouper(), 1200));
       if (flux !== camera || enAttente) continue;
       const r = extraire(data.text, cp => !codes.size || codes.has(cp));
       // il faut une rue et un numéro avant le code postal
@@ -853,7 +829,7 @@ $("capturer").onclick = () => {
   file = file.then(async () => {
     let r = null;
     try {
-      const { data } = await (await preparerLecteur()).recognize(await preparer(image));
+      const { data } = await (await preparerLecteur()).recognize(await preparer(image, 1200));
       r = extraire(data.text, cp => !codes.size || codes.has(cp));
     } catch (e) {}
     enAttente--; suivi();
