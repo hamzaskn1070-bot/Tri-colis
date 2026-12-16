@@ -23,6 +23,7 @@
  label.btn input{display:none}
  #ici,#effacer,#vider{background:#fff;color:var(--fonce);border:2px solid var(--vert)}
  #infoOrdre{white-space:pre-line;font-weight:700}
+ #info{white-space:pre-line}
  #zone{font-size:3.4rem;font-weight:800;text-align:center;color:var(--vert)}
  #alerte{background:#ffd23f;padding:12px;border-radius:12px}
  #alerte:empty{display:none}
@@ -135,6 +136,7 @@
   <label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
   <label>Équilibrer selon
     <select id="critere">
+      <option value="proximite">la proximité, temps équilibrés (conseillé)</option>
       <option value="temps">le temps de travail (12 h maximum)</option>
       <option value="nombre">le nombre de colis</option>
       <option value="geo">la géographie seulement</option>
@@ -162,7 +164,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 16/12, 23 h 05</p>
+<p class="aide" style="text-align:center">Version du 16/12, 23 h 20</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -355,6 +357,60 @@ function partagerTemps(route, k) {
     if (couper(milieu).length <= k) haut = milieu; else bas = milieu;
   }
   return couper(haut);
+}
+
+// ----- Proximité équilibrée -----
+// durée estimée d'une tournée : plus proche voisin depuis le dépôt (rapide)
+function estimer(liste) {
+  const pts = liste.map(position);
+  const arrets = nbArrets(liste);
+  let m = arrets * minutesArret() + (liste.length - arrets) * MINUTES_EN_PLUS;
+  const reste = new Set(pts.keys());
+  let ici = depart;
+  while (reste.size) {
+    let choix = -1, record = Infinity;
+    for (const i of reste) { const d = distance(ici, pts[i]); if (d < record) { record = d; choix = i; } }
+    m += conduite(ici, pts[choix]); ici = pts[choix]; reste.delete(choix);
+  }
+  return m + (liste.length ? conduite(ici, depart) : 0);
+}
+// secteurs géographiques, puis échange des clients en bordure jusqu'à des durées proches
+function proximiteEquilibree(places, k) {
+  const parClient = new Map();
+  for (const c of places) parClient.set(client(c), [...(parClient.get(client(c)) || []), c]);
+  const clients = [...parClient.values()];
+  const pos = clients.map(g => position(g[0]));
+  k = Math.min(k, clients.length);
+  const g = regrouper(pos, k, false);
+  const tour = j => clients.filter((_, i) => g[i] === j).flat();
+  const duree = Array.from({ length: k }, (_, j) => estimer(tour(j)));
+  // une tournée donne ses clients en bordure à une voisine plus courte,
+  // tant que la plus longue des deux raccourcit (de proche en proche)
+  for (let passe = 0; passe < 400; passe++) {
+    let bouge = false;
+    const ordre = [...duree.keys()].sort((x, y) => duree[y] - duree[x]);
+    for (const long of ordre) {
+      const bord = [];
+      clients.forEach((_, i) => {
+        if (g[i] !== long) return;
+        let vers = -1, record = Infinity;
+        clients.forEach((_, o) => {
+          if (g[o] !== long && duree[g[o]] < duree[long] - 15) { const d = distance(pos[i], pos[o]); if (d < record) { record = d; vers = g[o]; } }
+        });
+        if (vers >= 0) bord.push({ i, vers, d: record });
+      });
+      bord.sort((x, y) => x.d - y.d);
+      for (const { i, vers } of bord.slice(0, 6)) {
+        g[i] = vers;
+        const a = estimer(tour(long)), b = estimer(tour(vers));
+        if (Math.max(a, b) < duree[long] - 0.5) { duree[long] = a; duree[vers] = b; bouge = true; break; }
+        g[i] = long;
+      }
+      if (bouge) break;
+    }
+    if (!bouge) break;
+  }
+  clients.forEach((m, i) => m.forEach(c => c.tournee = g[i] + 1));
 }
 
 // menu pour donner un colis à un autre livreur
@@ -955,9 +1011,10 @@ $("creer").onclick = () => {
   const k = Math.max(1, Math.min(10, Math.floor(Number($("nb").value)) || 1));
   const critere = $("critere").value;
   if (!places.length) { $("info").textContent = "Scannez d'abord des colis."; return; }
-  if (critere === "temps" && !depart) { $("info").textContent = "Indiquez d'abord le point de départ (le dépôt)."; return; }
+  if ((critere === "temps" || critere === "proximite") && !depart) { $("info").textContent = "Indiquez d'abord le point de départ (le dépôt)."; return; }
   colis.forEach(c => { delete c.tournee; delete c.ordre; });
-  if (critere === "temps") {
+  if (critere === "proximite") proximiteEquilibree(places, k);
+  else if (critere === "temps") {
     partagerTemps(ordonner(places), k).forEach((m, j) => m.forEach(c => c.tournee = j + 1));
   } else {
     const g = regrouper(places.map(position), k, critere === "nombre");
@@ -967,7 +1024,9 @@ $("creer").onclick = () => {
   // combien de livreurs faudrait-il pour rester sous 12 h ?
   let message = places.length + " colis répartis.";
   if (depart) {
-    const durees = [...new Set(places.map(c => c.tournee))].map(n => minutesTournee(ordonner(places.filter(c => c.tournee === n))));
+    const numeros = [...new Set(places.map(c => c.tournee))].sort((a, b) => a - b);
+    const durees = numeros.map(n => minutesTournee(ordonner(places.filter(c => c.tournee === n))));
+    message += "\nDurées estimées : " + numeros.map((n, i) => NOMS[(n - 1) % NOMS.length] + " " + heures(durees[i])).join(", ") + ".";
     if (Math.max(...durees) > MAX_MINUTES) {
       const route = ordonner(places);
       let n = k + 1;
