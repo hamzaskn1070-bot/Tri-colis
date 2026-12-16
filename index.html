@@ -106,7 +106,7 @@
     <label class="btn">Photographier l'adresse
       <input type="file" id="photo" accept="image/*" capture="environment">
     </label>
-    <textarea id="texte" rows="2" placeholder="Rue, numéro, code postal, localité"></textarea>
+    <textarea id="texte" rows="3" placeholder="Rue, numéro, code postal, localité — ou collez une liste, une adresse par ligne"></textarea>
     <button id="chercher">Trouver la zone</button>
   </details>
   <div id="zone"></div>
@@ -162,7 +162,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 15/12, 23 h 00</p>
+<p class="aide" style="text-align:center">Version du 16/12, 22 h 45</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -924,7 +924,24 @@ $("photo").onchange = async e => {
   }
   e.target.value = "";
 };
-$("chercher").onclick = chercher;
+// une liste collée : une adresse par ligne
+$("chercher").onclick = () => {
+  const lignes = $("texte").value.split("\n").map(l => l.trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (lignes.length < 2) return chercher();
+  let ajoutes = 0;
+  const sans = [];
+  for (const adresse of lignes) {
+    const cp = trouverCP(adresse);
+    if (cp) { colis.push({ adresse, cp }); ajoutes++; } else sans.push(adresse);
+  }
+  dernier = null;
+  $("texte").value = sans.join("\n");
+  $("zone").textContent = ajoutes + " colis ajoutés";
+  $("alerte").style.whiteSpace = "pre-line";
+  $("alerte").textContent = sans.length ? sans.length + " ligne(s) sans code postal, restées dans la case :\n" + sans.join("\n") : "";
+  $("route").textContent = "";
+  afficherListe();
+};
 $("creer").onclick = () => {
   const places = colis.filter(position);
   const k = Math.max(1, Math.min(10, Math.floor(Number($("nb").value)) || 1));
