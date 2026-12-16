@@ -162,7 +162,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 16/12, 22 h 50</p>
+<p class="aide" style="text-align:center">Version du 16/12, 22 h 55</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -377,7 +377,7 @@ function choixLivreur(c) {
       delete o.ordre;
       if (nouveau) o.tournee = nouveau; else delete o.tournee;
     }
-    afficherListe();
+    afficherListe(!menu.closest(".leaflet-popup"));
   };
   return menu;
 }
@@ -437,6 +437,7 @@ let carte = null, couche = null, filtre = null; // filtre null = toutes les zone
 
 function position(c) { return c.lat ? c : codes.get(c.cp); }
 
+let bulleOuverte = null;
 function dessinerCarte(recadrer) {
   if (depot) return;
   if (!window.L) { $("carte").textContent = "Carte indisponible : vérifiez la connexion."; return; }
@@ -456,9 +457,12 @@ function dessinerCarte(recadrer) {
     b.onclick = () => { filtre = z; dessinerCarte(true); };
     $("filtres").append(b);
   }
+  // colis dont la bulle est ouverte : on la rouvre après avoir redessiné
+  const ouvert = bulleOuverte && colis.find(c => client(c) === bulleOuverte);
   couche.clearLayers();
   const choisis = colis.filter(c => filtre === null || groupeDe(c) === filtre).map(position).filter(Boolean);
   const points = [];
+  let aRouvrir = null;
   trier().forEach((c, i) => {
     const p = position(c);
     if (!p) return;
@@ -472,10 +476,14 @@ function dessinerCarte(recadrer) {
     if (enTournees()) bulle.append(choixLivreur(c));
     const repere = L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
       html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
+    repere.on("popupopen", () => { bulleOuverte = client(c); });
+    repere.on("popupclose", () => { if (bulleOuverte === client(c)) setTimeout(() => { if (!carte._popup?.isOpen()) bulleOuverte = null; }, 0); });
+    if (ouvert === c) aRouvrir = repere;
     if (c.tournee) repere.getElement().style.background = COULEURS[(c.tournee - 1) % COULEURS.length];
     points.push(lieu);
   });
-  if (recadrer && points.length) carte.fitBounds(points, { padding: [30, 30], maxZoom: 14 });
+  if (aRouvrir) aRouvrir.openPopup();
+  else if (recadrer && points.length) carte.fitBounds(points, { padding: [30, 30], maxZoom: 14 });
 }
 
 // position exacte de l'adresse, une demande par seconde au maximum
@@ -498,7 +506,7 @@ async function localiser() {
       } else c.douteux = true;
       c.cherche = true;
     } catch (e) { break; }
-    if (colis.includes(c)) afficherListe();
+    if (colis.includes(c)) afficherListe(false); // sans bouger la carte
     await new Promise(ok => setTimeout(ok, 1100));
   }
   enRecherche = false;
@@ -562,7 +570,7 @@ function navigation(c) {
   return boite;
 }
 
-function afficherListe() {
+function afficherListe(recadrer = true) {
   $("liste").textContent = "";
   dessinerDispatch();
   const tous = trier();
@@ -600,7 +608,7 @@ function afficherListe() {
     $("liste").append(li);
   });
   enregistrer();
-  dessinerCarte(true);
+  dessinerCarte(recadrer);
   localiser();
 }
 
