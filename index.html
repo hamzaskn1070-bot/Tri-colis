@@ -162,7 +162,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 16/12, 22 h 55</p>
+<p class="aide" style="text-align:center">Version du 16/12, 23 h 05</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -992,6 +992,7 @@ $("optimiser").onclick = async () => {
   const arrets = trier().filter(position);
   if (!arrets.length) return info("Aucun colis à classer.");
   if (arrets.some(c => !c.cherche)) return info("Adresses encore en recherche : réessayez dans un instant.");
+  $("optimiser").disabled = true;
   // un trajet séparé pour chaque tournée
   const tournees = [...new Set(arrets.map(c => c.tournee || 0))].sort((x, y) => x - y);
   const lignes = [];
@@ -1006,9 +1007,14 @@ $("optimiser").onclick = async () => {
         + "?source=first&roundtrip=true&overview=false");
       groupe.forEach((c, i) => c.ordre = r.waypoints[i + 1].waypoint_index);
       const t = r.trips[0];
-      lignes.push(nom + " : " + Math.round(t.distance / 1000) + " km, environ " + duree(t.duration) + " de conduite, retour compris.");
+      // temps chez les clients : un arrêt par client, un peu plus par colis en plus
+      const clients = new Set(groupe.map(client)).size;
+      const arretsMin = clients * minutesArret() + (groupe.length - clients) * MINUTES_EN_PLUS;
+      lignes.push(nom + " : " + Math.round(t.distance / 1000) + " km. Conduite " + duree(t.duration)
+        + " + arrêts " + duree(arretsMin * 60) + " = environ " + duree(t.duration + arretsMin * 60) + " de travail, retour au dépôt compris.");
     } catch (e) { lignes.push(nom + " : calcul impossible, classement à vol d'oiseau conservé."); }
   }
+  $("optimiser").disabled = false;
   afficherListe();
   info(lignes.join("\n"));
 };

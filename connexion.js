@@ -8,8 +8,8 @@ document.head.insertAdjacentHTML("beforeend", `<style>
  body.connecte #connexion{display:none}
  #compte{display:flex;gap:8px;align-items:center;justify-content:space-between}
  #compte button{width:auto;margin:0;padding:8px 12px;background:#fff;color:var(--fonce);border:2px solid var(--vert)}
- body.livreur #onglets,body.livreur section:not(#sectionCarte):not(.liste),body.livreur #optimiser,body.livreur #vider,
- body.livreur #infoOrdre,body.livreur select,body.livreur #envoi,body:not(.connecte) #envoi{display:none!important}
+ body.livreur #onglets,body.livreur section:not(#sectionCarte):not(.liste),body.livreur #vider,
+ body.livreur select,body.livreur #envoi,body:not(.connecte) #envoi{display:none!important}
  body.livreur #sectionCarte{display:block!important}
 </style>`);
 $("liste").closest("section").classList.add("liste");
@@ -96,10 +96,15 @@ async function recevoir() {
     const nouveau = JSON.stringify(lignes);
     if (nouveau === recu) return;
     recu = nouveau;
-    colis = lignes.map(l => ({ adresse: l.adresse, cp: l.cp, tournee: l.tournee, ordre: l.ordre,
-      ...(l.lat != null && { lat: l.lat, lon: l.lon, cherche: true }) }));
+    const point = lignes.find(l => l.ordre === -1);
+    if (point) depart = { lat: point.lat, lon: point.lon, nom: "Dépôt" };
+    colis = lignes.filter(l => l.ordre !== -1).map(l => ({ adresse: l.adresse, cp: l.cp, tournee: l.tournee, ordre: l.ordre,
+      cherche: true, ...(l.lat != null && { lat: l.lat, lon: l.lon }) }));
     filtre = null;
     afficherListe();
+    // trajet par la route, avec km et durée de la tournée
+    if (depart && colis.length) $("optimiser").click();
+    else $("infoOrdre").textContent = depart ? "" : "Durée non calculée : le responsable doit renvoyer la tournée.";
   } catch (e) {} // sans réseau, la dernière liste reste affichée
 }
 $("actualiser").onclick = () => { recu = ""; recevoir(); };
@@ -118,6 +123,7 @@ async function envoyer() {
     const liste = groupe.every(c => c.ordre !== undefined) ? [...groupe].sort((a, b) => a.ordre - b.ordre)
       : depart ? ordonner(groupe.filter(position)).concat(groupe.filter(c => !position(c))) : groupe;
     liste.forEach((c, i) => lignes.push({ tournee: n, ordre: i, adresse: c.adresse, cp: c.cp, lat: c.lat ?? null, lon: c.lon ?? null }));
+    if (depart) lignes.push({ tournee: n, ordre: -1, adresse: "DÉPÔT", cp: trouverCP(depart.nom || "") || 1000, lat: depart.lat, lon: depart.lon });
   }
   info("Envoi…");
   try {
