@@ -135,7 +135,7 @@
   <label>Nombre de livreurs <input type="number" id="nb" min="1" max="10" value="3" inputmode="numeric"></label>
   <label>Équilibrer selon
     <select id="critere">
-      <option value="temps">le temps de travail (10 h maximum)</option>
+      <option value="temps">le temps de travail (12 h maximum)</option>
       <option value="nombre">le nombre de colis</option>
       <option value="geo">la géographie seulement</option>
     </select></label>
@@ -162,7 +162,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 16/12, 22 h 45</p>
+<p class="aide" style="text-align:center">Version du 16/12, 22 h 50</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -308,7 +308,7 @@ const nomTournee = n => "Tournée " + n + " " + NOMS[(n - 1) % NOMS.length];
 const nomGroupe = g => !enTournees() ? "Zone " + g : g ? nomTournee(g) : "Sans tournée";
 
 // ----- Temps de travail (estimation) -----
-const MAX_MINUTES = 600;
+const MAX_MINUTES = 720;
 const minutesArret = () => Math.max(1, Number($("parColis").value) || 5);
 const MINUTES_EN_PLUS = 0.5; // chaque colis supplémentaire chez le même client
 const client = c => c.adresse.toLowerCase().replace(/[^a-zà-ÿ0-9]/g, "");
@@ -402,7 +402,7 @@ function dessinerDispatch() {
     const duree_ = minutesTournee(liste);
     titre.textContent = nomTournee(n) + " : " + liste.length + " colis, " + nbArrets(liste) + " arrêts, environ " + heures(duree_);
     const alerte = document.createElement("p");
-    if (duree_ > MAX_MINUTES) { alerte.className = "trop"; alerte.textContent = "Dépasse 10 h : retirez des colis ou ajoutez un livreur."; }
+    if (duree_ > MAX_MINUTES) { alerte.className = "trop"; alerte.textContent = "Dépasse 12 h : retirez des colis ou ajoutez un livreur."; }
     const parCode = {};
     for (const c of liste) parCode[c.cp] = (parCode[c.cp] || 0) + 1;
     const codesTour = document.createElement("p");
@@ -956,7 +956,7 @@ $("creer").onclick = () => {
     places.forEach((c, i) => c.tournee = g[i] + 1);
   }
   filtre = null;
-  // combien de livreurs faudrait-il pour rester sous 10 h ?
+  // combien de livreurs faudrait-il pour rester sous 12 h ?
   let message = places.length + " colis répartis.";
   if (depart) {
     const durees = [...new Set(places.map(c => c.tournee))].map(n => minutesTournee(ordonner(places.filter(c => c.tournee === n))));
@@ -964,7 +964,7 @@ $("creer").onclick = () => {
       const route = ordonner(places);
       let n = k + 1;
       while (n < 30 && partagerTemps(route, n).some(m => minutesTournee(m) > MAX_MINUTES)) n++;
-      message += n < 30 ? " Attention : plus de 10 h. Il faudrait environ " + n + " livreurs." : " Attention : des tournées dépassent 10 h.";
+      message += n < 30 ? " Attention : plus de 12 h. Il faudrait environ " + n + " livreurs." : " Attention : des tournées dépassent 12 h.";
     }
   }
   if (colis.length > places.length) message += " " + (colis.length - places.length) + " sans position.";
