@@ -43,6 +43,8 @@
  #liste li.verifier{background:#fff4e0;font-weight:700;color:#a35c00}
  #liste input.correction{flex:1 1 100%;margin:0}
  body.livreur .modifier{display:none}
+ body.livreur .supprimer{display:none}
+ .supprimer{margin-top:8px;background:#fff;color:#b3261e;border:2px solid #b3261e}
  .nav{display:flex;gap:8px;width:100%}
  .nav a{flex:1;text-align:center;padding:12px;border-radius:10px;font-weight:700;text-decoration:none;background:#33ccff;color:#08263a}
  .nav a.maps{background:var(--clair);color:var(--fonce)}
@@ -164,7 +166,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 17/12, 12 h 50</p>
+<p class="aide" style="text-align:center">Version du 17/12, 14 h 15</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -532,6 +534,17 @@ function dessinerCarte(recadrer) {
     const bulle = document.createElement("div");
     bulle.append(nomGroupe(groupeDe(c)) + " : " + c.adresse, navigation(c));
     if (enTournees()) bulle.append(choixLivreur(c));
+    // supprimer depuis la carte : deux appuis pour éviter les erreurs
+    const sup = document.createElement("button");
+    sup.className = "supprimer";
+    sup.textContent = "🗑️ Supprimer ce colis";
+    sup.onclick = () => {
+      if (!sup.dataset.sur) { sup.dataset.sur = 1; sup.textContent = "Appuyez encore pour confirmer"; return; }
+      carte.closePopup();
+      colis = colis.filter(o => o !== c);
+      afficherListe(false);
+    };
+    bulle.append(sup);
     const repere = L.marker(lieu, { icon: L.divIcon({ className: "point" + (voisin ? " voisin" : "") + (c.lat ? "" : " approx"),
       html: String(i + 1), iconSize: [28, 28] }) }).bindPopup(bulle).addTo(couche);
     repere.on("popupopen", () => { bulleOuverte = client(c); });
