@@ -21,7 +21,7 @@ document.querySelector("header").insertAdjacentHTML("afterend", `
   <button>Se connecter</button>
   <p id="infoConnexion" role="status"></p>
 </form>
-<div id="compte" hidden><b id="qui"></b><button id="actualiser" type="button">Actualiser</button><button id="sortir" type="button">Déconnexion</button></div>
+<div id="compte" hidden><b id="qui"></b><small id="nuage"></small><button id="actualiser" type="button">Actualiser</button><button id="sortir" type="button">Déconnexion</button></div>
 <div id="envoi"><button id="envoyer" type="button">📤 Envoyer les tournées aux livreurs</button><p id="infoEnvoi" role="status"></p></div>`);
 $("dispatch").before($("envoi"));
 
@@ -29,9 +29,9 @@ let session = null, recu = "";
 try { session = JSON.parse(localStorage.getItem("session")); } catch (e) {}
 const garder = () => { try { localStorage.setItem("session", JSON.stringify(session)); } catch (e) {} };
 
-async function appel(chemin, corps, jeton) {
+async function appel(chemin, corps, jeton, plus = {}) {
   const r = await fetch(BASE + chemin, { method: corps ? "POST" : "GET",
-    headers: { apikey: CLE, "Content-Type": "application/json", ...(jeton && { Authorization: "Bearer " + jeton }) },
+    headers: { apikey: CLE, "Content-Type": "application/json", ...(jeton && { Authorization: "Bearer " + jeton }), ...plus },
     body: corps && JSON.stringify(corps) });
   const t = await r.text();
   if (!r.ok) throw Object.assign(new Error("Erreur " + r.status), { statut: r.status });
@@ -42,12 +42,12 @@ function memoriser(j) {
   garder();
 }
 // appel avec le jeton de la personne connectée, renouvelé s'il a expiré
-async function base(chemin, corps) {
+async function base(chemin, corps, plus) {
   if (Date.now() > session.fin) {
     try { memoriser(await appel("/auth/v1/token?grant_type=refresh_token", { refresh_token: session.renouveler })); }
     catch (e) { if (e.statut === 400 || e.statut === 401) sortir(); throw e; }
   }
-  return appel(chemin, corps, session.jeton);
+  return appel(chemin, corps, session.jeton, plus);
 }
 
 function ouvrir() {
@@ -58,11 +58,12 @@ function ouvrir() {
   $("actualiser").hidden = !livreur;
   $("qui").textContent = session.identifiant.toUpperCase() + (livreur ? " · Tournée " + session.tournee : " · Responsable");
   if (livreur) { depot = false; appliquerMode(); recevoir(); }
+  else synchroniser();
   if (carte) carte.invalidateSize();
 }
 function sortir() {
   if (session?.role === "livreur") { colis = []; afficherListe(); }
-  session = null; recu = "";
+  session = null; recu = ""; pret = false;
   try { localStorage.removeItem("session"); } catch (e) {}
   document.body.classList.remove("connecte", "livreur");
   $("compte").hidden = true;
@@ -88,6 +89,44 @@ $("connexion").onsubmit = async e => {
 };
 $("sortir").onclick = sortir;
 
+// ----- Responsable : liste sauvegardée en ligne, pour continuer sur un autre téléphone -----
+let pret = false, minuteur = null;
+const lire = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle)) ?? defaut; } catch (e) { return defaut; } };
+const ecrire = (cle, v) => { try { localStorage.setItem(cle, JSON.stringify(v)); } catch (e) {} };
+const nuage = t => { $("nuage").textContent = t; };
+const heure = d => new Date(d).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+window.sauverEnLigne = () => {
+  if (session?.role !== "responsable" || !pret) return;
+  ecrire("aSauver", true);
+  nuage("☁️ …");
+  clearTimeout(minuteur);
+  minuteur = setTimeout(envoyerSauvegarde, 2000);
+};
+async function envoyerSauvegarde() {
+  try {
+    const [r] = await base("/rest/v1/sauvegarde?on_conflict=id", { id: 1, donnees: { colis, depart }, maj: new Date().toISOString() },
+      { Prefer: "resolution=merge-duplicates,return=representation" });
+    ecrire("aSauver", false); ecrire("majConnue", r.maj);
+    nuage("☁️ sauvegardé " + heure(r.maj));
+  } catch (e) { nuage("☁️ hors ligne, sauvegarde plus tard"); }
+}
+async function synchroniser() {
+  if (session?.role !== "responsable") return;
+  try {
+    const [r] = await base("/rest/v1/sauvegarde?select=donnees,maj&id=eq.1");
+    pret = true;
+    if (lire("aSauver", false) && colis.length) return envoyerSauvegarde(); // ce téléphone a du neuf
+    if (r && r.maj !== lire("majConnue", null)) {
+      colis = r.donnees.colis || [];
+      if (r.donnees.depart) { depart = r.donnees.depart; ecrire("depart", depart); }
+      ecrire("majConnue", r.maj); ecrire("aSauver", false);
+      filtre = null; pret = false; afficherListe(); pret = true;
+      nuage("☁️ " + colis.length + " colis récupérés (" + heure(r.maj) + ")");
+    } else nuage(r ? "☁️ à jour" : "");
+  } catch (e) { pret = true; nuage("☁️ hors ligne"); }
+}
+window.addEventListener("online", () => { if (lire("aSauver", false)) envoyerSauvegarde(); });
+
 // livreur : sa tournée
 async function recevoir() {
   if (session?.role !== "livreur") return;
@@ -109,7 +148,7 @@ async function recevoir() {
 }
 $("actualiser").onclick = () => { recu = ""; recevoir(); };
 setInterval(recevoir, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) recevoir(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { recevoir(); if (!lire("aSauver", false)) synchroniser(); } });
 
 // responsable : envoyer les tournées
 let envoye = false;

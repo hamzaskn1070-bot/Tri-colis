@@ -41,3 +41,16 @@ grant execute on function public.publier(jsonb) to authenticated;
 create extension if not exists pg_cron;
 select cron.schedule('effacer-colis', '0 2 * * *',
   $$delete from public.colis where jour < current_date - interval '6 months'$$);
+
+-- sauvegarde en ligne de la liste du responsable (pour changer de téléphone)
+create table public.sauvegarde (
+  id int primary key check (id = 1),
+  donnees jsonb not null,
+  maj timestamptz not null default now()
+);
+alter table public.sauvegarde enable row level security;
+create policy "responsable : sauvegarde" on public.sauvegarde for all to authenticated
+  using (exists (select 1 from public.profils p where p.id = auth.uid() and p.role = 'responsable'))
+  with check (exists (select 1 from public.profils p where p.id = auth.uid() and p.role = 'responsable'));
+revoke all on public.sauvegarde from anon, authenticated;
+grant select, insert, update on public.sauvegarde to authenticated;

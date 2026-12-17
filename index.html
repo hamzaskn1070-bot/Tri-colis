@@ -164,7 +164,7 @@
   <button id="vider">Vider la liste</button>
 </section>
 
-<p class="aide" style="text-align:center">Version du 16/12, 23 h 30</p>
+<p class="aide" style="text-align:center">Version du 17/12, 12 h 50</p>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -611,7 +611,7 @@ function trier() {
     return groupe.every(c => c.ordre !== undefined) ? groupe.sort((a, b) => a.ordre - b.ordre) : ordonner(groupe);
   });
 }
-function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} }
+function enregistrer() { try { localStorage.setItem("colis", JSON.stringify(colis)); } catch (e) {} window.sauverEnLigne?.(); }
 
 // boutons de navigation vers un colis
 function navigation(c) {
@@ -765,6 +765,7 @@ async function calculerRoute(c) {
 async function choisirDepart(point) {
   depart = point;
   try { localStorage.setItem("depart", JSON.stringify(point)); } catch (e) {}
+  window.sauverEnLigne?.();
   $("infoDepart").textContent = "Départ enregistré.";
   colis.forEach(c => { delete c.km; delete c.min; delete c.ordre; });
   afficherListe();
